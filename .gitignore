@@ -1,0 +1,50 @@
+# ---- virtualenvs (recreate per docs; never commit) ----
+venv/
+float-eval/ff/
+
+# ---- model weights & checkpoints (see docs for sources) ----
+# FLOAT weights are CC BY-NC-ND: research-only, no redistribution.
+*.pth
+*.gguf
+*.bin
+*.safetensors
+float-eval/checkpoints/
+soulx-flashhead/models/
+# NOTE: facial-animation/models/face_landmarker.task (3.6 MB, Apache-2.0)
+# is intentionally TRACKED — required to reproduce landmark analysis.
+
+# ---- generated media (reproducible via tools/; full videos in docs) ----
+*.mp4
+*.wav
+*.mp3
+soulx-flashhead/outputs/
+float-eval/runs/
+float-eval/runs_live/
+float-eval/runs_ff/
+float-eval/runs_state/
+facial-animation/library/frames/
+facial-animation/library/frames544/
+facial-animation/library/frames.jsonl
+facial-animation/library/landmarks/
+facial-animation/library/bridges/
+subject/
+voice/
+assets/*.mp4
+
+# ---- build artifacts & prebuilt binaries ----
+build/
+*.o
+*.a
+*.so*
+*.tar.gz
+audiocpp_cli
+audiocpp_server
+audiocpp_gguf
+
+# ---- python ----
+__pycache__/
+*.pyc
+
+# ---- local run ledgers, caches, system ----
+.harness/
+.DS_Store
