@@ -17,8 +17,11 @@ import math
 import sys
 from pathlib import Path
 
+import logging
 import torch
 import torch.nn.functional as F
+
+LOG = logging.getLogger("her")
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "fast-float"))
@@ -137,28 +140,48 @@ class StatefulFLOAT(FLOAT):
             s = getattr(self.opt, "seed", 25) if seed is None else int(seed)
             noise_gens = [_noise_generator(s, device)]
         prev_seam_tail = None
-        # ---- [STATE-1] cross-request carry (consumed once) ----
+        # ---- [STATE] rolling motion history: exact shapes, always ----
+        # Tails are rolled from ACTUAL generated frames across all chunks
+        # (not just the final chunk, which may be trimmed to <10 frames).
+        # Short histories are front-padded by repeating the earliest frame
+        # (continuity); zeros only for a true cold start. Lengths are
+        # verified before use - a 59-vs-60 must never reach the solver.
         carry = self._carry_state
         self._carry_state = None
-        if carry is not None:
-            prev_seam_tail = carry["seam"].to(device)
-        # ---- end [STATE-1] ----
+
+        def _exact(hist, want, dim, what):
+            if hist is not None and hist.shape[0] == B and hist.shape[1] > 0:
+                h = hist.to(device)
+                if h.shape[1] >= want:
+                    return h[:, -want:].contiguous()
+                LOG.warning("short %s history (%d<%d); front-padding",
+                            what, h.shape[1], want)
+                pad = h[:, :1].expand(B, want - h.shape[1], h.shape[-1]).contiguous()
+                return torch.cat([pad, h], dim=1)
+            if carry is not None:
+                LOG.warning("unusable %s history; cold-starting context", what)
+            return torch.zeros(B, want, dim, device=device)
+        # ---- end [STATE] ----
         T = math.ceil(a.shape[-1] * self.opt.fps / self.opt.sampling_rate)
         # NOTE: upstream recomputes T identically here (dup line kept faithful).
         for t in range(0, math.ceil(T / self.num_frames_for_clip)):
             x0 = _initial_noise(noise_gens, B, self.num_frames_for_clip, self.opt.dim_w, device)
             if t == 0:
-                # ---- [STATE-1] continued ----
-                if carry is not None and carry["prev_x"].shape[0] == B:
-                    prev_x_t = carry["prev_x"].to(device)
-                    prev_wa_t = carry["prev_wa"].to(device)
-                    if carry.get("init_x0"):
-                        x0[:, :self.num_prev_frames] = (
-                            prev_x_t + 0.1 * torch.randn_like(prev_x_t))
+                # ---- [STATE] verified exact history; never zeros away real motion ----
+                prev_x_t = _exact(carry.get("prev_x") if isinstance(carry, dict) else None,
+                                  self.num_prev_frames, self.opt.dim_w, "prev_x")
+                prev_wa_t = _exact(carry.get("prev_wa") if isinstance(carry, dict) else None,
+                                    self.num_prev_frames, self.opt.dim_w, "prev_wa")
+                if carry is None:
+                    prev_seam_tail = None  # true cold start: no blend-in
                 else:
-                    prev_x_t = torch.zeros(B, self.num_prev_frames, self.opt.dim_w, device=device)
-                    prev_wa_t = torch.zeros(B, self.num_prev_frames, self.opt.dim_w, device=device)
-                # ---- end [STATE-1] ----
+                    prev_seam_tail = _exact(carry.get("seam") if isinstance(carry, dict) else None,
+                                            2, self.opt.dim_w, "seam")
+                hist_x, hist_wa = prev_x_t.clone(), prev_wa_t.clone()
+                if isinstance(carry, dict) and carry.get("init_x0"):
+                    x0[:, :self.num_prev_frames] = (
+                        prev_x_t + 0.1 * torch.randn_like(prev_x_t))
+                # ---- end [STATE] ----
             else:
                 prev_x_t = sample_t[:, -self.num_prev_frames :]
                 prev_wa_t = wa_t[:, -self.num_prev_frames :]
@@ -197,7 +220,8 @@ class StatefulFLOAT(FLOAT):
             samples_len = sample_t_trim.shape[1]
             decoded_length += samples_len
             from fast_float.models.float.sampler import SEAM_BLEND_FRAMES
-            if prev_seam_tail is not None and SEAM_BLEND_FRAMES > 0 and samples_len > 1:
+            if (prev_seam_tail is not None and prev_seam_tail.shape[1] >= 2
+                    and SEAM_BLEND_FRAMES > 0 and samples_len > 1):
                 sample_t_trim = sample_t_trim.clone()
                 k = min(SEAM_BLEND_FRAMES, samples_len)
                 vel = prev_seam_tail[:, -1] - prev_seam_tail[:, -2]
@@ -207,14 +231,22 @@ class StatefulFLOAT(FLOAT):
                         continue
                     pred = prev_seam_tail[:, -1] + (j + 1) * vel
                     sample_t_trim[:, j] = (1.0 - w) * sample_t_trim[:, j] + w * pred
-            prev_seam_tail = sample_t_trim[:, -2:].detach().clone()
-            # ---- [STATE-2/3] record tails for the next request ----
+            # ---- [STATE] roll actual generated frames; exact shapes always ----
+            # wa_t is this chunk's window; [:samples_len] keeps only the
+            # EMITTED frames so motion and audio history stay aligned even
+            # when the final chunk is trimmed.
+            wa_chunk = wa_t[:, :samples_len]
+            hist_x = torch.cat([hist_x, sample_t_trim.detach()], dim=1)[:, -self.num_prev_frames:]
+            hist_wa = torch.cat([hist_wa, wa_chunk.detach()], dim=1)[:, -self.num_prev_frames:]
+            prev_seam_tail = hist_x[:, -2:].clone()
+            assert hist_x.shape[1] == self.num_prev_frames, hist_x.shape
+            assert hist_wa.shape[1] == self.num_prev_frames, hist_wa.shape
             self._last_tails = {
-                "prev_x": sample_t_trim[:, -self.num_prev_frames:].detach().cpu().clone(),
-                "prev_wa": wa_t[:, -self.num_prev_frames:].detach().cpu().clone(),
-                "seam": sample_t_trim[:, -2:].detach().cpu().clone(),
+                "prev_x": hist_x.detach().cpu().clone(),
+                "prev_wa": hist_wa.detach().cpu().clone(),
+                "seam": prev_seam_tail.detach().cpu().clone(),
             }
-            # ---- end [STATE-2/3] ----
+            # ---- end [STATE] ----
             s_r_b = s_r.unsqueeze(1) if (s_r is not None and s_r.ndim == 2) else s_r
             s_r_d_t = (s_r_b + sample_t_trim) if s_r_b is not None else sample_t_trim
             if B == 1:

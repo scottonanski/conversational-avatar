@@ -166,13 +166,16 @@ class Coordinator:
 
             threading.Thread(target=_sample, daemon=True, name='tele').start()
 
-    def _collect(self, tag, done, n_expected=0, quiet=2.0, timeout=45.0):
+    def _collect(self, tag, done, n_expected=0, quiet=2.0, timeout=45.0, errbox=None):
         """Per-frame assembly from the synchronous demux store. Stops when the
         request is done AND (expected count reached OR no growth for `quiet`
-        seconds). Absolute `timeout` — never hang a turn; reports ok=False."""
+        seconds). Absolute `timeout` — never hang a turn; reports ok=False.
+        If errbox gains an "exc" key (worker raised), bails immediately."""
         first, last_growth, last_n = None, time.perf_counter(), -1
         t0 = time.perf_counter()
         while True:
+            if errbox is not None and "exc" in errbox:
+                break
             with self.vis._demuxlock:
                 n = len(self.vis._demux.get(tag, []))
                 if n and first is None:
@@ -185,7 +188,8 @@ class Coordinator:
             if time.perf_counter() - t0 > timeout:
                 break
             time.sleep(0.05)
-        ok = bool(done.is_set() and (not n_expected or n >= n_expected))
+        failed = errbox is not None and "exc" in errbox
+        ok = bool(done.is_set() and (not n_expected or n >= n_expected)) and not failed
         with self.vis._demuxlock:
             got = sorted(self.vis._demux.pop(tag, []))
         return [f for _, f in got], (first or time.perf_counter()), ok
@@ -202,17 +206,24 @@ class Coordinator:
             if self.state in ("listening", "thinking"):
                 tag = "sil_%d" % int(time.time() * 10)
                 done = threading.Event()
+                err = {}
                 t_chunk = time.perf_counter()
 
                 def w():
-                    self.vis.render(p, emo="S2E", tag=tag)
-                    done.set()
+                    try:
+                        self.vis.render(p, emo="S2E", tag=tag)
+                    except BaseException as e:
+                        err["exc"] = e
+                        LOG.error("listen render failed: %r", e)
+                    finally:
+                        done.set()
                 th = threading.Thread(target=w, daemon=True)
                 self._workers.append(th)
                 th.start()
-                fr, _, ok = self._collect(tag, done, n_expected=25)
+                fr, _, ok = self._collect(tag, done, n_expected=25, errbox=err)
                 if not ok:
-                    LOG.warning("collect-timeout tag=%s got=%d", tag, len(fr))
+                    LOG.warning("collect-timeout tag=%s got=%d err=%s", tag, len(fr),
+                                repr(err.get("exc")) if err else None)
                 th.join(timeout=65)
                 n[0] += 1
                 if fr:
@@ -255,10 +266,16 @@ class Coordinator:
             self.state = "listening"
             return m
         done = threading.Event()
+        err = {}
 
         def worker():
-            self.vis.render(out, emo="S2E", tag="utt")
-            done.set()
+            try:
+                self.vis.render(out, emo="S2E", tag="utt")
+            except BaseException as e:
+                err["exc"] = e
+                LOG.error("turn render failed: %r", e)
+            finally:
+                done.set()
         th = threading.Thread(target=worker, daemon=True)
         self._workers.append(th)
         th.start()
@@ -268,9 +285,16 @@ class Coordinator:
             n_exp = int(round(_sf.info(str(out)).duration * 25)) + 1
         except Exception:
             n_exp = 0
-        frames, first_arrival, ok = self._collect("utt", done, n_expected=n_exp)
+        frames, first_arrival, ok = self._collect("utt", done, n_expected=n_exp, errbox=err)
         m["render_ttff_s"] = round(first_arrival - t, 3)
         th.join(timeout=65)
+        if "exc" in err:
+            m["error"] = "render exception: %r" % err["exc"]
+            msg = "turn failed: %s" % m["error"]
+            self.transcript.append(("sys", msg))
+            LOG.error("%s", msg)
+            self.state = "listening"
+            return m
         if not ok:
             m["collect_timeout"] = True
         if not frames:

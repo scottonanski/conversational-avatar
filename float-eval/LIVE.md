@@ -123,3 +123,18 @@ telemetry) — not rendering.
 - **Stream clock**: presentation follows callback-counted frames, not
   wall-clock estimates. Device selection + Test mic/speaker buttons in
   the UI; window opens before model load with a warming indicator.
+
+## Persistent motion state: chunk-boundary fix
+
+- **The defect**: `_last_tails` was sliced from the final chunk only. A
+  final chunk trimmed to <10 frames (or <2) propagated a short history to
+  the next request, which died in the ODE solver (59-vs-60).
+- **The fix**: a rolling history of actual generated motion (and its
+  aligned audio features) is maintained across all chunks; histories are
+  exact-length by construction, front-padded from real frames when short,
+  zeros only on a true cold start. No reset paths.
+- **The proof**: `live/test_stateful_boundary.py` runs base + 50+1, 50+5
+  and single 5-frame final chunks with carry chained throughout —
+  125/51/55/5 frames, all tails exactly [B,10]/[B,10]/[B,2],
+  BOUNDARY-TEST OK. The same test fails on the old code (short tail
+  1-frame, then tensor-size RuntimeError).
