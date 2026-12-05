@@ -1,0 +1,31 @@
+{
+  "labels": {
+    "relaxed": 1750,
+    "expressive": 35,
+    "speech": 766
+  },
+  "native_sharpness": {
+    "conversation_30s": {
+      "n": 960,
+      "mean_sharp": 244.0
+    },
+    "gemini_generated": {
+      "n": 720,
+      "mean_sharp": 199.8
+    },
+    "vaxNU": {
+      "n": 544,
+      "mean_sharp": 355.5
+    },
+    "listening_30s": {
+      "n": 544,
+      "mean_sharp": 404.0
+    },
+    "listening_30s_new": {
+      "n": 544,
+      "mean_sharp": 409.7
+    }
+  },
+  "candidate_windows": 26,
+  "listening_seconds": 55.0
+}

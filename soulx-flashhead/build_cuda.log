@@ -1,0 +1,643 @@
+[  0%] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml.c.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml.cpp.o
+[  0%] Building C object CMakeFiles/cjson_vendor.dir/external/cJSON/cJSON.c.o
+[  0%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/arenastring.cc.o
+[  0%] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml-alloc.c.o
+[  0%] Building C object CMakeFiles/yaml_vendor.dir/external/libyaml/src/api.c.o
+[  0%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/arena.cc.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-backend.cpp.o
+[  0%] Building C object CMakeFiles/yaml_vendor.dir/external/libyaml/src/reader.c.o
+[  0%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/bytestream.cc.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-opt.cpp.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-backend-meta.cpp.o
+[  0%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/common.cc.o
+[  0%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/coded_stream.cc.o
+[  0%] Building C object CMakeFiles/yaml_vendor.dir/external/libyaml/src/scanner.c.o
+[  0%] Building C object CMakeFiles/yaml_vendor.dir/external/libyaml/src/parser.c.o
+[  0%] Building C object CMakeFiles/yaml_vendor.dir/external/libyaml/src/loader.c.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-threading.cpp.o
+[  0%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/extension_set.cc.o
+[  3%] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml-quants.c.o
+[  3%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/generated_enum_util.cc.o
+[  3%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/generated_message_table_driven_lite.cc.o
+[  3%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/gguf.cpp.o
+[  3%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/generated_message_util.cc.o
+[  3%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/implicit_weak_message.cc.o
+[  3%] Linking C static library libcjson_vendor.a
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/int128.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/io_win32.cc.o
+[  6%] Built target cjson_vendor
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/message_lite.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/parse_context.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/repeated_field.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/status.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/statusor.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/stringpiece.cc.o
+[  6%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/stringprintf.cc.o
+[ 10%] Linking C static library libyaml_vendor.a
+[ 10%] Built target yaml_vendor
+[ 10%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/structurally_valid.cc.o
+[ 10%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/strutil.cc.o
+[ 10%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/time.cc.o
+In file included from /usr/include/string.h:580,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/stubs/port.h:39,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/stubs/macros.h:34,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/stubs/logging.h:34,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:60,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/third_party/protobuf-lite/repeated_field.cc:35:
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = bool]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = bool]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = bool]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = bool]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = bool]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset 0 is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /usr/include/string.h:580,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/stubs/port.h:39,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/stubs/macros.h:34,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/stubs/common.h:46,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/message_lite.h:45,
+                 from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/third_party/protobuf-lite/message_lite.cc:36:
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘google::protobuf::uint8* google::protobuf::io::EpsCopyOutputStream::WriteRaw(const void*, int, google::protobuf::uint8*)’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/io/coded_stream.h:699:16,
+    inlined from ‘virtual google::protobuf::uint8* google::protobuf::internal::ImplicitWeakMessage::_InternalSerialize(google::protobuf::uint8*, google::protobuf::io::EpsCopyOutputStream*) const’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/implicit_weak_message.h:85:28,
+    inlined from ‘bool google::protobuf::MessageLite::SerializePartialToZeroCopyStream(google::protobuf::io::ZeroCopyOutputStream*) const’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/third_party/protobuf-lite/message_lite.cc:419:30:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin___memcpy_chk(void*, const void*, long unsigned int, long unsigned int)’ specified size between 18446744071562067968 and 18446744073709551615 exceeds maximum object size 9223372036854775807 [-Wstringop-overflow=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 10%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/wire_format_lite.cc.o
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset [0, 3] is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 10%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/zero_copy_stream.cc.o
+[ 10%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/zero_copy_stream_impl.cc.o
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset [0, 3] is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/protobuf-lite/zero_copy_stream_impl_lite.cc.o
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = long int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = long int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = long int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = long int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = long int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset [0, 7] is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/builtin_pb/sentencepiece.pb.cc.o
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = long unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = long unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = long unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = long unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = long unsigned int]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset [0, 7] is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/builtin_pb/sentencepiece_model.pb.cc.o
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = float]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = float]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = float]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = float]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = float]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset [0, 3] is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/bpe_model.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/char_model.cc.o
+In function ‘void* memcpy(void*, const void*, size_t)’,
+    inlined from ‘void google::protobuf::internal::ElementCopier<Element, true>::operator()(Element*, const Element*, int) [with Element = double]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1639:11,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::CopyArray(Element*, const Element*, int) [with Element = double]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1624:37,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::MoveArray(Element*, Element*, int) [with Element = double]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1618:12,
+    inlined from ‘void google::protobuf::RepeatedField<Element>::Reserve(int) [with Element = double]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1599:14,
+    inlined from ‘google::protobuf::RepeatedField<Element>::RepeatedField(const google::protobuf::RepeatedField<Element>&) [with Element = double]’ at /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/sentencepiece/src/../third_party/protobuf-lite/google/protobuf/repeated_field.h:1194:12:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:33: warning: ‘void* __builtin_memcpy(void*, const void*, long unsigned int)’ offset [0, 7] is out of the bounds [0, 0] [-Warray-bounds=]
+   29 |   return __builtin___memcpy_chk (__dest, __src, __len,
+      |          ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+   30 |                                  __glibc_objsize0 (__dest));
+      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/error.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/filesystem.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/model_factory.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/model_interface.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/normalizer.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/sentencepiece_processor.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/unigram_model.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/util.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/word_model.cc.o
+[ 13%] Building CXX object external/sentencepiece/src/CMakeFiles/sentencepiece-static.dir/__/third_party/absl/flags/flag.cc.o
+[ 13%] Linking CXX static library libsentencepiece.a
+[ 13%] Built target sentencepiece-static
+[ 13%] Linking CXX static library libggml-base.a
+[ 13%] Built target ggml-base
+[ 13%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/quants.c.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/repack.cpp.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ggml-cpu.cpp.o
+[ 13%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ggml-cpu.c.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/traits.cpp.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/add-id.cu.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/acc.cu.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/hbm.cpp.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/affine.cu.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/unary-ops.cpp.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/amx/mmq.cpp.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/binary-ops.cpp.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/arange.cu.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/argmax.cu.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/amx/amx.cpp.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/allreduce.cu.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/vec.cpp.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/argsort.cu.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/binbcast.cu.o
+[ 13%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/clamp.cu.o
+[ 13%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ops.cpp.o
+[ 16%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/llamafile/sgemm.cpp.o
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/col2im-1d.cu.o
+[ 16%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/quants.c.o
+[ 16%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/repack.cpp.o
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/concat.cu.o
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv-transpose-1d.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv2d-dw.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv2d-transpose.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv2d.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv3d.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/convert.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/convrot-linear.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/count-equal.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/cpy.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/cross-entropy-loss.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/cumsum.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/diag.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/diagmask.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fattn-tile.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fattn-wmma-f16.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fattn.cu.o
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fill.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/gated_delta_net.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/getrows.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/ggml-cuda.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/gla.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/gru-scan.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/im2col.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mean.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmf.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmid.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmq.cu.o
+[ 23%] Linking CXX static library libggml-cpu.a
+[ 23%] Built target ggml-cpu
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmvf.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmvq.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/norm.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/opt-step-adamw.cu.o
+[ 23%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/opt-step-sgd.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/out-prod.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pad.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pad_reflect_1d.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pointwise.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pool2d.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/quantize.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/roll.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/rope.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/scale.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/set-rows.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/set.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/snake.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/softcap.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/softmax.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/solve_tri.cu.o
+[ 26%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/ssm-conv.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/ssm-scan.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/sum.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/sumrows.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/top-k.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/topk-moe.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/tri.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/tsembd.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/unary.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/upscale.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/wkv.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq112-dv112.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq128-dv128.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq192-dv128.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq256-dv256.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq320-dv256.cu.o
+[ 30%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq40-dv40.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq512-dv512.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq576-dv512.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq64-dv64.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq72-dv72.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq80-dv80.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-dkq96-dv96.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_16.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_32.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_8.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_16-ncols2_1.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_16-ncols2_2.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_16-ncols2_4.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_16.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_32.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_4.cu.o
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_8.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_32-ncols2_1.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_32-ncols2_2.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_16.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_2.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_4.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_8.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_64-ncols2_1.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_1.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_2.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_4.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_8.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq1_s.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq2_s.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq2_xs.cu.o
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq2_xxs.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq3_s.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq3_xxs.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq4_nl.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq4_xs.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-mxfp4.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-nvfp4.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q1_0.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q2_k.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q3_k.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_0.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_1.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_k.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q5_0.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q5_1.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q5_k.cu.o
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q6_k.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q8_0.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_1.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_10.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_11.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_12.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_13.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_14.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_15.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_16.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_2.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_3.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_4.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_5.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_6.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_7.cu.o
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_8.cu.o
+[ 46%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_9.cu.o
+[ 46%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-f16-f16.cu.o
+[ 46%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-q4_0-q4_0.cu.o
+[ 46%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-q8_0-q8_0.cu.o
+[ 46%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-bf16-bf16.cu.o
+[ 46%] Linking CXX static library libggml-cuda.a
+[ 46%] Built target ggml-cuda
+[ 46%] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-dl.cpp.o
+[ 46%] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-reg.cpp.o
+[ 46%] Linking CXX static library libggml.a
+[ 46%] Built target ggml
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/color.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/portrait.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_marblenet_vad.dir/src/models/marblenet_vad/assets.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/dit.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_silero_vad.dir/src/models/silero_vad/assets.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_silero_vad.dir/src/models/silero_vad/runtime.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_marblenet_vad.dir/src/models/marblenet_vad/runtime.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_marblenet_vad.dir/src/models/marblenet_vad/session.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/assets.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/audio.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_silero_vad.dir/src/models/silero_vad/session.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/vae.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/pipeline.cpp.o
+[ 46%] Building CXX object CMakeFiles/engine_model_soulx_flashhead.dir/src/models/soulx_flashhead/session.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/model_spec/package.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/resource_bundle.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/model_spec/options.cpp.o
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/models/soulx_flashhead/session.cpp: In function ‘bool engine::models::soulx_flashhead::{anonymous}::resolve_vae_cudnn(const engine::runtime::SessionOptions&, const engine::models::soulx_flashhead::Assets&)’:
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/models/soulx_flashhead/session.cpp:13:47: warning: missing initializer for member ‘engine::runtime::ComponentExecImplementation::params’ [-Wmissing-field-initializers]
+   13 |     const auto plan = runtime::parse_exec_plan(options.options, "soulx_flashhead.exec_plan",
+      |                       ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   14 |         {{"vae", "ggml", {{"ggml", {options.backend.type}, {}, {}},
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   15 |                            {"cudnn", {core::BackendType::Cuda}, {}, {}}}}});
+      |                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/models/soulx_flashhead/session.cpp:13:47: warning: missing initializer for member ‘engine::runtime::ComponentExecImplementation::params’ [-Wmissing-field-initializers]
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/model_spec/schema.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/tensor_source.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/gguf_metadata.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/weight_norm_folding.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/weight_adapter.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/weight_adapter_source.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/torch_bin.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/assets/bundled_assets.cpp.o
+[ 50%] Built target engine_model_silero_vad
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/module.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/backend.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/attention_fallback.cpp.o
+[ 50%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/deferred_tensor_writer.cpp.o
+[ 50%] Built target engine_model_marblenet_vad
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/graph_workspace.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/prepared_graph.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/execution_context.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/moe_engine.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/moe_prepared_graph.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/expert_math.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/expert_storage.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/expert_execution.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/moe_policy.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/placement_policy.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/moe_engine/cache_policy.cpp.o
+[ 53%] Built target engine_model_soulx_flashhead
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/moe_options.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/host_memory.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/core/load_progress.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/model.cpp.o
+[ 53%] Building CXX object CMakeFiles/engine_core.dir/src/framework/model_spec/metadata.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/session.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/task_vocabulary.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/partial_text.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/chat/history.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/chat/reply.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/chat/session.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/artifacts.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/cache.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/graph_executor.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/graph_optimizer.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/host_ops.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/ctc_host_decoder.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/kv_cache.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/bounded_static_kv_decode.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/greedy_causal_decoder.cpp.o
+[ 56%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/options.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/session_base.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/workspace.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/midi/midi_file.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/filesystem.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/disk_cache.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/cache_key.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/media/image.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/media/processing.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/media/video.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/modules/face_modules.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/modules/wan_video_vae_modules.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/runtimes/cav_mae_st_conditioner_runtime.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/runtimes/liveportrait_runtime.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/runtimes/ltx_video_vae_runtime.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/runtimes/open_clip_conditioner_runtime.cpp.o
+[ 60%] Building CXX object CMakeFiles/engine_core.dir/src/framework/vision/runtimes/synchformer_conditioner_runtime.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/espeak_phonemizer.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/espeak_data.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/config.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/json.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/text.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/chinese_normalization.cpp.o
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/framework/text/espeak_data.cpp: In function ‘std::filesystem::__cxx11::path engine::audio::materialize_espeak_data(const std::filesystem::__cxx11::path&)’:
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/framework/text/espeak_data.cpp:165:44: warning: ignoring attributes on template argument ‘int (*)(FILE*)’ [-Wignored-attributes]
+  165 |     std::unique_ptr<FILE, decltype(&fclose)> input(fopen(package.c_str(), "rb"), fclose);
+      |                                            ^
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/chinese_variant.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/chunking.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/markup_tags.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/subtitle.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/moss_tts_normalization.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/text_normalization.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/text/unicode_normalization.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/yaml.cpp.o
+[ 63%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/binary.cpp.o
+In file included from /home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/framework/vision/media/image.cpp:13:
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/framework/vision/media/../../../../external/ggml/examples/stb_image.h: In function ‘int stbi__parse_png_file(stbi__png*, int, int)’:
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/framework/vision/media/../../../../external/ggml/examples/stb_image.h:5166:56: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 5166 |                   for (k = 0; k < s->img_n; ++k) tc[k] = (stbi_uc)(stbi__get16be(s) & 255) * stbi__depth_scale_table[z->depth]; // non 8-bit images will be larger
+      |                                                  ~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/src/framework/vision/media/../../../../external/ggml/examples/stb_image.h:5082:25: note: at offset 3 into destination object ‘tc’ of size 3
+ 5082 |    stbi_uc has_trans=0, tc[3]={0};
+      |                         ^~
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/io/safetensors.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/debug/trace.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/debug/profiler.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/rknn/engine.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/rknn/engine_resources.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/moss_tts_delay/backbone.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/moss_tts_delay/config.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/moss_tts_delay/delay_decoder.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/moss_tts_delay/heads.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/moss_tts_delay/prompt.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/tdt_decoder_runner.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/tdt_decoder_greedy_customized.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/tdt_decoder_greedy_duration_loop.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/decoders/tdt_decoder_greedy_separate_heads.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/linear_module.cpp.o
+[ 66%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/packed_linear_weights.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/convnext_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/vocoders/vocos_vocoder.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/primitive_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/activation_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/norm_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/lookup_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/multi_codebook_embedding.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/structural_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/asr_helpers.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/conv_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/zipformer_modules.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/whisper_embedding.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_decoders/ming_flow_runtime.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/whisper_frontend.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speaker_encoders/campplus_encoder.cpp.o
+[ 70%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/s3_tokenizer.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/nemo_nano_codec_runtime.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/pitch_extractors/rmvpe_pitch_extractor.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/vocoders/bigvgan_vocoder.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/vocoders/hifigan_vocoder.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/vocoders/hift_vocoder.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/wav2vec2_encoder.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/wav2vec2_bert_encoder.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/wavlm_encoder.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/sanm.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/optimizations/fast_conv_modules.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/optimizations/conv1d_direct.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/optimizations/fast_projection_modules.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/recurrent_modules.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/streaming_conv_modules.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/positional_encoding.cpp.o
+[ 73%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/gated_delta_net_module.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/feed_forward_modules.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/mamba_modules.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/self_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/longformer_attention_gpu.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/longformer_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/common_relative_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/relative_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/scaled_dot_product_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/grouped_query_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/projected_grouped_self_attention.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/streaming_frame_attention_cache.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/decoder.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/causal_decoder.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/causal_decoder_runtime.cpp.o
+[ 76%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/dit.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/dit_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/lfm3_audio_encoder_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/rope_transformer_encoder_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/lfm_decoder_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/qwen35_decoder_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/text_encoders/qwen3_vl_encoder_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speech_encoders/qwen3_audio_encoder_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/attention/cross_attention.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/transformer_blocks.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/conditioning_modules.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/conformer_modules.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/ebranchformer_modules.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/flow_sampler_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/device_denoiser_runtime.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/predictor_modules.cpp.o
+[ 80%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/positional_modules.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/text_encoders/t5_base_encoder.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/text_encoders/t5_encoder_runtime.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/text_encoders/t5_gemma_encoder.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/transformers/gemma_decoder.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/optimizations/fast_kv_modules.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/tokenizers/hf_tokenizer_json.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/tokenizers/llama_bpe.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/tokenizers/qwen_bpe_bundle.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/external/llama_tokenizer/bpe-core.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/external/llama_tokenizer/unicode.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/external/llama_tokenizer/unicode-data.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/tokenizers/sentencepiece.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/fft.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/kaldi_fbank.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/activity.cpp.o
+[ 83%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/probability_segmenter.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/activity_graph.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/chunking.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/conversion.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/utilities/deepfilternet2.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/dsp.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/nemo_mel_frontend.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/mel_spectrogram_frontend.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/reference_audio_frontend.cpp.o
+/home/scott/Development/facial-animation-research/soulx-flashhead/src_audio_cpp/external/llama_tokenizer/unicode.cpp:22:20: warning: ‘std::string unicode_cpts_to_utf8(const std::vector<unsigned int>&)’ defined but not used [-Wunused-function]
+   22 | static std::string unicode_cpts_to_utf8(const std::vector<uint32_t> & cps) {
+      |                    ^~~~~~~~~~~~~~~~~~~~
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/utilities/flashsr.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/utilities/gtcrn.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/istft_graph.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/mixing.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/resampling.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/output.cpp.o
+[ 86%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/utilities/rnnoise.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/utilities/utility_api.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/waveform_ops.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/wav_reader.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/wav_writer.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/audio/utilities/zipenhancer.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/runtime/flow_kv_cache.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speaker_encoders/ecapa_tdnn_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/modules/speaker_encoders/titanet_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/fsq_audio_codec_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/heartcodec_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/fish_dac_codec_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/mel_latent_vae44k_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/mimi_codec_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/mimi_latent_decoder_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/moss_audio_tokenizer_codec_runtime.cpp.o
+[ 90%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/neural_audio.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/oobleck_audio_vae_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/redae_codec_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/qwen3_audio_tokenizer_encoder.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/qwen3_audio_tokenizer_decoder.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/snac_decoder_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/ming_audio_vae_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/codecs/s3gen_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/conditioners/clap_audio_conditioner_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/conditioners/musicgen_style_conditioner_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/conditioners/musiccoca_runtime.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/models/controlfoley/flow_denoiser.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/greedy_decode.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/diffusion_math.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/hf_sampler.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/noise.cpp.o
+[ 93%] Building CXX object CMakeFiles/engine_core.dir/src/framework/sampling/torch_random.cpp.o
+[ 93%] Built target engine_core
+[ 93%] Building CXX object CMakeFiles/engine_runtime.dir/src/framework/runtime/registry.cpp.o
+[ 93%] Building CUDA object CMakeFiles/engine_runtime.dir/src/framework/audio/istft_cuda_runtime.cu.o
+[ 93%] Building CUDA object CMakeFiles/engine_runtime.dir/src/framework/sampling/torch_random_cuda_runtime.cu.o
+[ 93%] Building CUDA object CMakeFiles/engine_runtime.dir/src/framework/modules/pitch_extractors/rmvpe_cuda_runtime.cu.o
+[ 93%] Linking CXX static library libengine_runtime.a
+[ 93%] Built target engine_runtime
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/common/build_info.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/common/build_info.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/cli/main.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_gguf.dir/app/gguf/main.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/main.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/cli/args.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/recipe/streaming_tempo.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/config.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/frontend.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/common/base64.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/cli/batch.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/cli/request.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/streaming/streaming.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/streaming/pcm_source.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/http.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/common/base64.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/parallel_http.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/recipe/recipe.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/recipe/plugins/any_tts.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/model_memory.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/multipart.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/server_protocol.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/recipe/plugins/cross_language_dubbing.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/recipe/plugins/speaking_avatar.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/recipe/cli_recipe.cpp.o
+[ 93%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/workflow/execution.cpp.o
+[ 96%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/workflow/file_sink.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/server_ui.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/workflow/pipeline.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/runtime.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_cli.dir/app/workflow/workflow.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/parallel_runtime.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/server/ui_assets.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/cli/args.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/cli/request.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/streaming/pcm_source.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/streaming/streaming.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/recipe/streaming_tempo.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/recipe/recipe.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/recipe/plugins/any_tts.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/recipe/plugins/cross_language_dubbing.cpp.o
+[100%] Building CXX object CMakeFiles/audiocpp_server.dir/app/recipe/plugins/speaking_avatar.cpp.o
+[100%] Linking CXX executable bin/audiocpp_gguf
+[100%] Built target audiocpp_gguf
+[100%] Linking CXX executable bin/audiocpp_cli
+[100%] Built target audiocpp_cli
+[100%] Linking CXX executable bin/audiocpp_server
+[100%] Built target audiocpp_server

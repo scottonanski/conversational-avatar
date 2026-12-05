@@ -1,0 +1,30 @@
+{
+  "seed": 7,
+  "clips_used": [
+    "c003",
+    "c010",
+    "c012",
+    "c007",
+    "c009",
+    "c004",
+    "c011",
+    "c008",
+    "c001",
+    "c000",
+    "c006",
+    "c002",
+    "c005",
+    "c003",
+    "c010",
+    "c012"
+  ],
+  "n_clips": 16,
+  "pool": 13,
+  "repeats_needed": 3,
+  "frames": 720,
+  "wall_s": 5.03,
+  "file_MB": 23.08,
+  "ffprobe": "width=960\nheight=960\nr_frame_rate=24/1\nduration=30.000000\nnb_frames=720",
+  "method": "Level1 shuffle + Level2a crossfade 6f",
+  "note": "Photographic only. Repetition disclosed: 23.5s pool stretched to 30s."
+}

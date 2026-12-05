@@ -1,0 +1,14 @@
+# Future expression-vocabulary metadata. v1 populates `listening` only.
+# Convention (per owner): each category holds NEUTRAL -> EXPRESSION -> NEUTRAL
+# sequences so the controller gets natural entry/exit points.
+categories:
+  listening:   {priority: essential, status: populated, sources: [listening_30s, listening_30s_new, conversation_30s]}
+  speaking:    {priority: essential, status: reference-only, sources: [conversation_30s]}
+  smiling:     {priority: high, status: planned, sources: []}
+  thinking:    {priority: high, status: planned, sources: []}
+  laughing:    {priority: high, status: planned, sources: []}
+  surprise:    {priority: medium, status: planned, sources: []}
+  anger:       {priority: medium, status: planned, sources: []}
+  sadness:     {priority: medium, status: planned, sources: []}
+  extreme:     {priority: later, status: planned, sources: []}
+neutral_rule: "sequences must start and end near neutral (relaxed lips, eyes open) to be graph-eligible"

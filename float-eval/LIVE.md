@@ -1,0 +1,90 @@
+# Live conversational application — measured E2E
+
+Date: 2026-12-05. `live/` in float-eval: Chat (echo/openai_compat) + Visual
+(resident StatefulFLOAT, persistent motion state) + Audio (sounddevice mic,
+faster-whisper STT, audio.cpp Kokoro bf_emma TTS, clocked A/V playback).
+PySide6 window: portrait, transcript, text input, mic control, telemetry.
+
+## What works end to end (measured, resident model)
+
+Scripted turn ("Hello there…", echo backend): TTS 2.69 s (cold CLI load
+per call) → render TTFF **0.25 s**, 114 frames, wall 1.25 s → complete
+113-frame speaking video with bf_emma voice, identity intact, no seams.
+Two-turn resident conversation: turn 1 TTFF 0.60 s / wall 3.56 s (cold
+agent + tune + silence-loop GPU contention), turn 2 TTFF **0.25 s** /
+wall 0.90 s / **turn total 3.06 s** ≈ the 2–3 s prototype target.
+
+Continuous timeline verified: listening silence renders flow between and
+around utterances on the same engine with state carried throughout
+(turn1 → thinking-silence → turn2, no restarts). Mic path verified: 29
+devices, USB condenser captures (quiet-room level 0.00133 — path, not
+speech, proven headless). STT backend loads (faster-whisper tiny CPU).
+
+## Costs and honest gaps
+
+- Turn latency is TTS-dominated (2.2–2.7 s subprocess cold-load per
+  utterance) + render. Resident TTS (server mode) is the obvious next
+  cut — not implemented.
+- Utterance render slows when a listening chunk holds the GPU
+  (turn-1 wall 3.56 s vs uncontended ~1.3 s): continuity has a price,
+  measured.
+- A/V sync, dropped frames, sustained CPU/RAM/VRAM are instrumented in
+  the UI tick (audio-clocked display, skip counting, 1 Hz VRAM) — live
+  values only exist in an interactive session, not in this headless log.
+- LLM is echo: the conversation is real plumbing with a placeholder
+  brain. Any OpenAI-compatible endpoint plugs in via env, no new deps.
+
+## Reliability — root-caused and corrected (measured)
+
+SIGABRT cause, proven by GDB backtrace (full stacks on file): exiting the
+process while a worker thread sits inside a torch CUDA call
+(`pybind11::gil_scoped_release` → `pthread_exit` → forced unwind through
+a `noexcept` frame → `std::terminate` → abort). No Python frame, no model
+involvement — a pure lifecycle race. Fix: orderly shutdown joins workers
+BEFORE interpreter teardown (closeEvent + scripted paths); verified with
+an abrupt mid-render exit that previously aborted — now EXIT-OK.
+
+- Single residency: 6800 → 4835 MB (1965 MB recovered).
+- Close matrix (offscreen, faulthandler armed): close-during-listening,
+  close-during-render, close-during-play, full-turn-then-close — all
+  EXIT-OK, no abort, no segfault, RC=0 throughout.
+- Paced listening: **9.1% mean GPU** over 14 s (was 81% unpaced — the old
+  loop rendered max-speed and discarded ~95% of frames). ~100 W vs 251 W.
+- Tap deliver threads now drain-on-shutdown (previously leaked one thread
+  per render); frame handoff is synchronous dict-append (no pump thread,
+  no queue to fill, non-blocking by construction); _collect has a 45 s
+  absolute timeout that reports instead of hanging a turn forever.
+- One turn-hang observed once, never reproduced across six subsequent
+  runs; the timeouts above convert any recurrence into a logged error,
+  and the GDB run is documented for comparison if it reappears.
+- Two self-inflicted wounds admitted: a stale repro harness with an old
+  unpack arity faked two "zero frame" runs, and the pre-fix Q-buffer
+  build order briefly rendered garbage. Both caught by measurement,
+  both voided — the numbers above are post-fix.
+
+- **Duplicate FLOAT residency eliminated**: 6800 → 4835 MB VRAM
+  (**1965 MB recovered**, nearly a fifth of the card). The stock model
+  built inside the agent is now released at startup (collect +
+  empty_cache); one resident instance serves the whole session.
+- **Orderly shutdown**: closeEvent stops timers, stops audio, joins
+  render/listen workers (timeouts), then quits. Headless offscreen
+  matrix: close-during-listening, close-during-render,
+  close-during-playback — all EXIT-OK, no abort, no segfault.
+- **Audio streams explicitly stopped** between turns and on close;
+  transcript capped at 200 entries; queues remain bounded.
+- **Logging**: FLOAT_LOG_LEVEL=WARNING + warning filters by default;
+  per-chunk timing spam gone, periodic telemetry retained.
+- No core dump was retained for either native crash (apport holds none
+  for this app), so the SIGSEGV vs SIGABRT pair remains un-backtraced.
+  Faulthandler is now on by default (`-X faulthandler` baked into the
+  launch path); the next native death will carry its own traceback.
+  These fixes address confirmed defects; whether they address the
+  crashes is unproven until a crash-free run history says so.
+
+## Verdict (updated)
+
+The loop closes: text or mic → reply → her voice → her face moving,
+first speaking frame ~0.2–0.6 s after audio is ready, state never reset.
+No visual optimization was done to get here. Remaining work is latency
+and brains (resident TTS, real LLM backend, interactive-session
+telemetry) — not rendering.

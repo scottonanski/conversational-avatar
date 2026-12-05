@@ -1,0 +1,285 @@
+{
+  "natural_flicker": 3.007,
+  "reject_threshold_x": 3.0,
+  "rejected_bridges": [],
+  "bridge_results": [
+    {
+      "bridge": 0,
+      "jump": 27.0998,
+      "scores": {
+        "crossfade": 0.8,
+        "aligned": 1.6,
+        "flow": 1.87,
+        "morph": 1.39,
+        "direct": 5.6
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 1,
+      "jump": 8.9976,
+      "scores": {
+        "crossfade": 0.4,
+        "aligned": 1.2,
+        "flow": 0.74,
+        "morph": 0.61,
+        "direct": 2.84
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 2,
+      "jump": 17.8889,
+      "scores": {
+        "crossfade": 0.65,
+        "aligned": 1.43,
+        "flow": 1.47,
+        "morph": 1.08,
+        "direct": 4.54
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 3,
+      "jump": 11.7649,
+      "scores": {
+        "crossfade": 0.66,
+        "aligned": 1.29,
+        "flow": 1.46,
+        "morph": 0.93,
+        "direct": 4.58
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 4,
+      "jump": 5.6723,
+      "scores": {
+        "crossfade": 0.52,
+        "aligned": 0.84,
+        "flow": 1.07,
+        "morph": 0.7,
+        "direct": 3.64
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 5,
+      "jump": 27.0998,
+      "scores": {
+        "crossfade": 0.8,
+        "aligned": 1.6,
+        "flow": 1.87,
+        "morph": 1.39,
+        "direct": 5.6
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 6,
+      "jump": 8.9976,
+      "scores": {
+        "crossfade": 0.4,
+        "aligned": 1.2,
+        "flow": 0.74,
+        "morph": 0.61,
+        "direct": 2.84
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 7,
+      "jump": 17.8889,
+      "scores": {
+        "crossfade": 0.65,
+        "aligned": 1.43,
+        "flow": 1.47,
+        "morph": 1.08,
+        "direct": 4.54
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 8,
+      "jump": 7.3481,
+      "scores": {
+        "crossfade": 0.62,
+        "aligned": 1.04,
+        "flow": 1.37,
+        "morph": 0.8,
+        "direct": 4.3
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 9,
+      "jump": 9.367,
+      "scores": {
+        "crossfade": 0.76,
+        "aligned": 2.05,
+        "flow": 1.81,
+        "morph": 1.09,
+        "direct": 5.33
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 10,
+      "jump": 21.1463,
+      "scores": {
+        "crossfade": 0.64,
+        "aligned": 2.08,
+        "flow": 1.43,
+        "morph": 1.0,
+        "direct": 4.47
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 11,
+      "jump": 17.8889,
+      "scores": {
+        "crossfade": 0.65,
+        "aligned": 1.43,
+        "flow": 1.47,
+        "morph": 1.08,
+        "direct": 4.54
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 12,
+      "jump": 35.3664,
+      "scores": {
+        "crossfade": 0.7,
+        "aligned": 2.33,
+        "flow": 1.55,
+        "morph": 1.33,
+        "direct": 4.9
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 13,
+      "jump": 8.9976,
+      "scores": {
+        "crossfade": 0.4,
+        "aligned": 1.2,
+        "flow": 0.74,
+        "morph": 0.61,
+        "direct": 2.84
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 14,
+      "jump": 8.4318,
+      "scores": {
+        "crossfade": 0.52,
+        "aligned": 0.95,
+        "flow": 1.16,
+        "morph": 0.75,
+        "direct": 3.67
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 15,
+      "jump": 9.367,
+      "scores": {
+        "crossfade": 0.76,
+        "aligned": 2.05,
+        "flow": 1.81,
+        "morph": 1.09,
+        "direct": 5.33
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 16,
+      "jump": 21.1463,
+      "scores": {
+        "crossfade": 0.64,
+        "aligned": 2.08,
+        "flow": 1.43,
+        "morph": 1.0,
+        "direct": 4.47
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 17,
+      "jump": 17.8889,
+      "scores": {
+        "crossfade": 0.65,
+        "aligned": 1.43,
+        "flow": 1.47,
+        "morph": 1.08,
+        "direct": 4.54
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 18,
+      "jump": 35.3664,
+      "scores": {
+        "crossfade": 0.7,
+        "aligned": 2.33,
+        "flow": 1.55,
+        "morph": 1.33,
+        "direct": 4.9
+      },
+      "flicker_winner": "crossfade",
+      "winner": "morph"
+    },
+    {
+      "bridge": 19,
+      "jump": 8.9976,
+      "scores": {
+        "crossfade": 0.4,
+        "aligned": 1.2,
+        "flow": 0.74,
+        "morph": 0.61,
+        "direct": 2.84
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    },
+    {
+      "bridge": 20,
+      "jump": 8.4318,
+      "scores": {
+        "crossfade": 0.52,
+        "aligned": 0.95,
+        "flow": 1.16,
+        "morph": 0.75,
+        "direct": 3.67
+      },
+      "flicker_winner": "crossfade",
+      "winner": "crossfade"
+    }
+  ],
+  "flow_precompute_s": 2.7,
+  "morph_precompute_s": 27.9,
+  "frames_D": "720",
+  "unique_joins": "10/21",
+  "note": "Laplacian sharpness dropped from selection (gameable by polygon edges). Flicker ratio vs natural silent baseline is the selector; human strips decide."
+}

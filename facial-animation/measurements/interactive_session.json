@@ -1,0 +1,256 @@
+{
+  "events": [
+    {
+      "t": 1796466545.08,
+      "kind": "start",
+      "detail": "listening walk"
+    },
+    {
+      "t": 1796466547.17,
+      "kind": "request",
+      "detail": "neutral"
+    },
+    {
+      "t": 1796466547.2,
+      "kind": "engage",
+      "detail": "->neutral fast@8.0px"
+    },
+    {
+      "t": 1796466548.96,
+      "kind": "request",
+      "detail": "listening"
+    },
+    {
+      "t": 1796466548.97,
+      "kind": "engage",
+      "detail": "->listening fast@5.4px"
+    },
+    {
+      "t": 1796466550.69,
+      "kind": "request",
+      "detail": "smile"
+    },
+    {
+      "t": 1796466552.19,
+      "kind": "request",
+      "detail": "smile"
+    },
+    {
+      "t": 1796466552.87,
+      "kind": "request",
+      "detail": "smile"
+    },
+    {
+      "t": 1796466553.04,
+      "kind": "engage",
+      "detail": "listening->smile"
+    },
+    {
+      "t": 1796466553.04,
+      "kind": "window",
+      "detail": "smile-1 listening_30s_new[96-191] via-morph-banked"
+    },
+    {
+      "t": 1796466557.12,
+      "kind": "auto-return",
+      "detail": "smile->listening"
+    },
+    {
+      "t": 1796466557.13,
+      "kind": "window",
+      "detail": "think-2 listening_30s[288-359] via-morph-banked"
+    },
+    {
+      "t": 1796466560.25,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466561.16,
+      "kind": "request",
+      "detail": "blink"
+    },
+    {
+      "t": 1796466562.12,
+      "kind": "engage",
+      "detail": "->blink fast@8.5px"
+    },
+    {
+      "t": 1796466564.98,
+      "kind": "request",
+      "detail": "thinking"
+    },
+    {
+      "t": 1796466565.0,
+      "kind": "engage",
+      "detail": "->thinking fast@6.9px"
+    },
+    {
+      "t": 1796466569.08,
+      "kind": "auto-return",
+      "detail": "thinking->listening"
+    },
+    {
+      "t": 1796466569.09,
+      "kind": "window",
+      "detail": "think-2 listening_30s[288-359] via-morph-banked"
+    },
+    {
+      "t": 1796466570.77,
+      "kind": "request",
+      "detail": "neutral"
+    },
+    {
+      "t": 1796466572.2,
+      "kind": "engage",
+      "detail": "listening->neutral"
+    },
+    {
+      "t": 1796466572.2,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466576.29,
+      "kind": "window",
+      "detail": "neutral-1 listening_30s_new[544-639] via-morph-banked"
+    },
+    {
+      "t": 1796466580.36,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466584.44,
+      "kind": "window",
+      "detail": "neutral-1 listening_30s_new[544-639] via-morph-banked"
+    },
+    {
+      "t": 1796466588.52,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466592.6,
+      "kind": "window",
+      "detail": "neutral-1 listening_30s_new[544-639] via-morph-banked"
+    },
+    {
+      "t": 1796466596.68,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466600.77,
+      "kind": "window",
+      "detail": "neutral-1 listening_30s_new[544-639] via-morph-banked"
+    },
+    {
+      "t": 1796466604.84,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466608.92,
+      "kind": "window",
+      "detail": "neutral-1 listening_30s_new[544-639] via-morph-banked"
+    },
+    {
+      "t": 1796466613.01,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466617.08,
+      "kind": "window",
+      "detail": "neutral-1 listening_30s_new[544-639] via-morph-banked"
+    },
+    {
+      "t": 1796466621.17,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466624.74,
+      "kind": "request",
+      "detail": "listening"
+    },
+    {
+      "t": 1796466624.77,
+      "kind": "engage",
+      "detail": "->listening fast@3.2px"
+    },
+    {
+      "t": 1796466628.85,
+      "kind": "window",
+      "detail": "think-1 listening_30s_new[361-456] via-morph-banked"
+    },
+    {
+      "t": 1796466629.85,
+      "kind": "request",
+      "detail": "smile"
+    },
+    {
+      "t": 1796466629.96,
+      "kind": "engage",
+      "detail": "->smile fast@7.2px"
+    },
+    {
+      "t": 1796466631.44,
+      "kind": "request",
+      "detail": "listening"
+    },
+    {
+      "t": 1796466632.0,
+      "kind": "engage",
+      "detail": "->listening fast@8.5px"
+    },
+    {
+      "t": 1796466633.47,
+      "kind": "request",
+      "detail": "neutral"
+    },
+    {
+      "t": 1796466635.12,
+      "kind": "engage",
+      "detail": "listening->neutral"
+    },
+    {
+      "t": 1796466635.13,
+      "kind": "window",
+      "detail": "neutral-2 listening_30s[518-613] via-morph-banked"
+    },
+    {
+      "t": 1796466635.22,
+      "kind": "request",
+      "detail": "blink"
+    },
+    {
+      "t": 1796466636.26,
+      "kind": "supersede",
+      "detail": "blink dropped for thinking"
+    },
+    {
+      "t": 1796466636.26,
+      "kind": "request",
+      "detail": "thinking"
+    },
+    {
+      "t": 1796466637.0,
+      "kind": "engage",
+      "detail": "->thinking fast@8.5px"
+    },
+    {
+      "t": 1796466637.4,
+      "kind": "request",
+      "detail": "smile"
+    },
+    {
+      "t": 1796466637.4,
+      "kind": "engage",
+      "detail": "->smile fast@7.8px"
+    }
+  ],
+  "frames": 2360,
+  "note": "interactive session log: runtime selection, banked bridges"
+}

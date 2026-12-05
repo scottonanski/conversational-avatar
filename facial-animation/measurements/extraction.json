@@ -1,0 +1,15 @@
+{
+  "wall_seconds": 10.2,
+  "frames_total": 2552,
+  "counts": {
+    "conversation_30s": 722,
+    "gemini_generated": 240,
+    "vaxNU": 145,
+    "listening_30s": 722,
+    "listening_30s_new": 722
+  },
+  "frames_dir_MB": 192.5,
+  "baseline_free": "total        used        free      shared  buff/cache   available\nMem:           31043       14706        5522        1912       12479       16336\nSwap:           8191        6141        2050",
+  "post_free": "total        used        free      shared  buff/cache   available\nMem:           31043       14957        5169        1922       12591       16086\nSwap:           8191        6141        2050",
+  "note": "Derived JPGs are LOSSY. Originals in assets/ unmodified."
+}

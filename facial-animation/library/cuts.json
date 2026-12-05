@@ -1,0 +1,55 @@
+{
+  "conversation_30s": [
+    {
+      "between": [
+        360,
+        361
+      ],
+      "mad": 16.5,
+      "local_median_mad": 2.23,
+      "lm_jump": 0.03508
+    }
+  ],
+  "gemini_generated": [],
+  "listening_30s": [
+    {
+      "between": [
+        360,
+        361
+      ],
+      "mad": 16.96,
+      "local_median_mad": 1.58,
+      "lm_jump": 0.0424
+    }
+  ],
+  "listening_30s_new": [
+    {
+      "between": [
+        263,
+        264
+      ],
+      "mad": 9.69,
+      "local_median_mad": 1.42,
+      "lm_jump": 0.01429
+    },
+    {
+      "between": [
+        329,
+        330
+      ],
+      "mad": 20.28,
+      "local_median_mad": 1.96,
+      "lm_jump": 0.03183
+    },
+    {
+      "between": [
+        360,
+        361
+      ],
+      "mad": 12.98,
+      "local_median_mad": 1.68,
+      "lm_jump": 0.02845
+    }
+  ],
+  "vaxNU": []
+}

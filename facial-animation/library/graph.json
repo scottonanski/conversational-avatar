@@ -1,0 +1,335 @@
+{
+  "clips": [
+    {
+      "source": "listening_30s",
+      "entry": 0,
+      "exit": 95,
+      "n": 96
+    },
+    {
+      "source": "listening_30s",
+      "entry": 96,
+      "exit": 191,
+      "n": 95
+    },
+    {
+      "source": "listening_30s",
+      "entry": 529,
+      "exit": 613,
+      "n": 84
+    },
+    {
+      "source": "listening_30s",
+      "entry": 615,
+      "exit": 709,
+      "n": 94
+    },
+    {
+      "source": "listening_30s",
+      "entry": 385,
+      "exit": 456,
+      "n": 71
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 10,
+      "exit": 95,
+      "n": 85
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 341,
+      "exit": 360,
+      "n": 19
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 643,
+      "exit": 721,
+      "n": 78
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 545,
+      "exit": 639,
+      "n": 94
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 363,
+      "exit": 433,
+      "n": 70
+    }
+  ],
+  "transitions": [
+    {
+      "from": "listening_30s[0-95]",
+      "to": "listening_30s[96-191]",
+      "use_exit": 94,
+      "use_entry": 96,
+      "trim_exit_by": 1,
+      "trim_entry_by": 0,
+      "score": 0.00604,
+      "parts": {
+        "l_rms": 0.00249,
+        "cfg": 0.00545,
+        "head": 0.00617,
+        "vel": 0.0243,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s[96-191]",
+      "to": "listening_30s[518-613]",
+      "use_exit": 170,
+      "use_entry": 529,
+      "trim_exit_by": 21,
+      "trim_entry_by": 11,
+      "score": 0.0161,
+      "parts": {
+        "l_rms": 0.01188,
+        "cfg": 0.00934,
+        "head": 0.01535,
+        "vel": 0.06354,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s[529-613]",
+      "to": "listening_30s[614-709]",
+      "use_exit": 613,
+      "use_entry": 615,
+      "trim_exit_by": 0,
+      "trim_entry_by": 1,
+      "score": 0.0166,
+      "parts": {
+        "l_rms": 0.0021,
+        "cfg": 0.03839,
+        "head": 0.0026,
+        "vel": 0.02762,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s[615-709]",
+      "to": "listening_30s[361-456]",
+      "use_exit": 702,
+      "use_entry": 385,
+      "trim_exit_by": 7,
+      "trim_entry_by": 24,
+      "score": 0.01783,
+      "parts": {
+        "l_rms": 0.01723,
+        "cfg": 0.01063,
+        "head": 0.0174,
+        "vel": 0.05341,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s[385-456]",
+      "to": "listening_30s_new[0-95]",
+      "use_exit": 439,
+      "use_entry": 10,
+      "trim_exit_by": 17,
+      "trim_entry_by": 10,
+      "score": 0.02002,
+      "parts": {
+        "l_rms": 0.01732,
+        "cfg": 0.01169,
+        "head": 0.02262,
+        "vel": 0.05716,
+        "res_pen": 0.0007,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s_new[10-95]",
+      "to": "listening_30s_new[330-360]",
+      "use_exit": 85,
+      "use_entry": 341,
+      "trim_exit_by": 10,
+      "trim_entry_by": 11,
+      "score": 0.00519,
+      "parts": {
+        "l_rms": 0.0061,
+        "cfg": 0.00097,
+        "head": 0.00862,
+        "vel": 0.01344,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s_new[341-360]",
+      "to": "listening_30s_new[640-721]",
+      "use_exit": 358,
+      "use_entry": 643,
+      "trim_exit_by": 2,
+      "trim_entry_by": 3,
+      "score": 0.03199,
+      "parts": {
+        "l_rms": 0.00797,
+        "cfg": 0.00633,
+        "head": 0.01347,
+        "vel": 0.24986,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s_new[643-721]",
+      "to": "listening_30s_new[544-639]",
+      "use_exit": 699,
+      "use_entry": 545,
+      "trim_exit_by": 22,
+      "trim_entry_by": 1,
+      "score": 0.01807,
+      "parts": {
+        "l_rms": 0.00918,
+        "cfg": 0.02032,
+        "head": 0.02215,
+        "vel": 0.04774,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    },
+    {
+      "from": "listening_30s_new[545-639]",
+      "to": "listening_30s_new[361-433]",
+      "use_exit": 628,
+      "use_entry": 363,
+      "trim_exit_by": 11,
+      "trim_entry_by": 2,
+      "score": 0.02188,
+      "parts": {
+        "l_rms": 0.0237,
+        "cfg": 0.00386,
+        "head": 0.03309,
+        "vel": 0.0697,
+        "res_pen": 0.0,
+        "cross_res": false
+      },
+      "cross_res": false
+    }
+  ],
+  "total_frames": 785,
+  "listening_windows": [
+    {
+      "source": "listening_30s",
+      "entry": 0,
+      "exit": 95,
+      "n": 96
+    },
+    {
+      "source": "listening_30s",
+      "entry": 96,
+      "exit": 191,
+      "n": 96
+    },
+    {
+      "source": "listening_30s",
+      "entry": 192,
+      "exit": 287,
+      "n": 96
+    },
+    {
+      "source": "listening_30s",
+      "entry": 361,
+      "exit": 456,
+      "n": 96
+    },
+    {
+      "source": "listening_30s",
+      "entry": 518,
+      "exit": 613,
+      "n": 96
+    },
+    {
+      "source": "listening_30s",
+      "entry": 614,
+      "exit": 709,
+      "n": 96
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 0,
+      "exit": 95,
+      "n": 96
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 96,
+      "exit": 191,
+      "n": 96
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 544,
+      "exit": 639,
+      "n": 96
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 640,
+      "exit": 721,
+      "n": 82
+    },
+    {
+      "source": "listening_30s",
+      "entry": 288,
+      "exit": 360,
+      "n": 73
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 361,
+      "exit": 433,
+      "n": 73
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 192,
+      "exit": 263,
+      "n": 72
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 264,
+      "exit": 329,
+      "n": 66
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 488,
+      "exit": 523,
+      "n": 36
+    },
+    {
+      "source": "listening_30s_new",
+      "entry": 330,
+      "exit": 360,
+      "n": 31
+    },
+    {
+      "source": "listening_30s",
+      "entry": 457,
+      "exit": 480,
+      "n": 24
+    }
+  ],
+  "rejected_unavailable_joins": 42,
+  "note": "Hard edges (>0.09) unavailable. No cut crossings. No forced connections."
+}
