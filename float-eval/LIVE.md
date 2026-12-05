@@ -88,3 +88,20 @@ first speaking frame ~0.2–0.6 s after audio is ready, state never reset.
 No visual optimization was done to get here. Remaining work is latency
 and brains (resident TTS, real LLM backend, interactive-session
 telemetry) — not rendering.
+
+## UI orchestration defects (source review, fixed, measured)
+
+1. **Telemetry throttled the GUI to 5 FPS**: `cpu_pct()` slept 200 ms
+   inside the 40 ms tick. Telemetry now samples in a 1 Hz background
+   thread; the tick reads cached values. Measured: median **40.1 ms**,
+   p95 40.2 ms.
+2. **Listening discarded 24 of 25 frames** (`fr[-1]` only). Chunks are
+   now retained whole and walked in order at 25 FPS (verified 0..24
+   monotonic, 25/25 unique).
+3. **Two main windows** (timer on the hidden one, dead instance-attribute
+   key handlers). Now a single `MainWin` owns the timer, a real
+   `keyPressEvent` override, and `closeEvent`.
+4. Presentation proof moved to **after** `setPixmap`; `live/test_ui_stages.py`
+   (portrait → prerecorded → live, pixel-verified on the widget) passes
+   A/B/C; new runs start behind a "warming up" indicator; every stage logs
+   to `/tmp/her.log`.

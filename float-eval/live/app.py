@@ -98,6 +98,10 @@ class Coordinator:
         self._pending_play = None
         self._turn_start = None
         self._last_sil = None
+        self._sil_seq = []
+        self._sil_t0 = None
+        self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
+        self._tele_stop = threading.Event()
         self._last_idx = -1
         self._vram = 0
 
@@ -109,6 +113,37 @@ class Coordinator:
             self.stages["visual_load_s"] = round(time.perf_counter() - t, 2)
             self._vram = self.vis.vram_peak
             LOG.info("visual ready in %.1fs vram=%s", self.stages["visual_load_s"], self._vram)
+            self._tele = {"cpu": -1.0, "ram": -1, "vram": self._vram}
+            self._tele_stop = threading.Event()
+
+            def _sample():
+                while not self._tele_stop.is_set():
+                    try:
+                        i0, t0 = _stat()
+                        time.sleep(0.2)
+                        i1, t1 = _stat()
+                        self._tele["cpu"] = round(100 * (1 - (i1 - i0) / max(1, t1 - t0)), 1)
+                    except Exception:
+                        pass
+                    try:
+                        for line in open("/proc/self/status"):
+                            if line.startswith("VmRSS"):
+                                self._tele["ram"] = round(float(line.split()[1]) / 1024)
+                                break
+                    except Exception:
+                        pass
+                    try:
+                        self._tele["vram"] = self.vis.vram_peak or vram_mb()
+                    except Exception:
+                        pass
+                    self._tele_stop.wait(1.0)
+
+            def _stat():
+                v = list(map(int, open("/proc/stat").readline().split()[1:]))
+                return v[3] + v[4], sum(v)
+
+            threading.Thread(target=_sample, daemon=True).start()
+            threading.Thread(target=_sample, daemon=True).start()
 
     def _collect(self, tag, done, n_expected=0, quiet=2.0, timeout=45.0):
         """Per-frame assembly from the synchronous demux store. Stops when the
@@ -162,7 +197,11 @@ class Coordinator:
                 if fr:
                     if self._last_sil is None:
                         LOG.info("first listening frame (chunk %d)", n[0])
+                    # Whole chunk retained with its wall-clock start: the
+                    # presenter walks all 25 frames in order at 25 FPS.
                     self._last_sil = fr[-1]
+                    self._sil_seq = fr
+                    self._sil_t0 = time.perf_counter()
                 elif n[0] <= 3:
                     LOG.info("chunk %d: no frames", n[0])
                 # Pace generation to the presentation clock: one 1 s chunk
@@ -227,6 +266,10 @@ class Coordinator:
         (that path ends in std::terminate -> SIGABRT; backtrace on file)."""
         self._closing = True
         try:
+            self._tele_stop.set()
+        except Exception:
+            pass
+        try:
             self.A.Player.stop()
         except Exception:
             pass
@@ -267,7 +310,15 @@ class Coordinator:
                 return fr[i], "speaking", off
             self.state = "listening"
             return (fr[-1] if fr else self._last_sil), "speaking-tail", 0.0
-        return self._last_sil, self.state, 0.0
+        seq = self._sil_seq
+        if not seq:
+            return None, self.state, 0.0
+        el = time.perf_counter() - (self._sil_t0 or time.perf_counter())
+        i = min(int(el * 25), len(seq) - 1)
+        if self._last_idx >= 0 and i > self._last_idx + 1:
+            self.dropped += i - self._last_idx - 1
+        self._last_idx = i
+        return seq[i], self.state, 0.0
 
 
 def selftest():
@@ -352,8 +403,16 @@ def main_ui():
             t = refs.get("timer")
             if t is not None:
                 t.stop()
+            LOG.info("window closed by user")
             co.shutdown(timeout=30.0)
             e.accept()
+
+        def keyPressEvent(self, e):
+            k = refs.get("keys")
+            if k is not None:
+                k(e)
+            else:
+                super().keyPressEvent(e)
 
     win = MainWin()
     win.setWindowTitle("Her — live (P=clean)")
@@ -439,18 +498,19 @@ def main_ui():
             co._pending_play = None
         fr, mode, off = co.current_frame()
         if fr is not None:
-            if not tick.shown:
-                tick.shown = True
-                LOG.info("first frame displayed, mode=%s", mode)
             h, w, _ = fr.shape
             pm = QPixmap.fromImage(QImage(fr.data, w, h, 3 * w,
                                           QImage.Format.Format_RGB888).copy())
             img.setPixmap(pm.scaled(img.size(), Qt.AspectRatioMode.KeepAspectRatio,
                                     Qt.TransformationMode.SmoothTransformation))
+            if not tick.displayed:
+                tick.displayed = True
+                LOG.info("first frame presented on screen, mode=%s", mode)
         state.setText("state: %s" % mode)
         offs = co.av_offsets[-50:]
+        t = co._tele
         tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • A/V %.3fs • drop %d • turn %s" % (
-            cpu_pct(), rss_mb(), co._vram or vram_mb(),
+            t["cpu"], t["ram"], t["vram"],
             (statistics.mean(offs) if offs else 0.0),
             co.dropped + (co.vis.dropped if co.vis else 0),
             (co.turn_latencies[-1] if co.turn_latencies else "—")))
@@ -458,11 +518,12 @@ def main_ui():
     timer.timeout.connect(tick)
     tick.n = 0
     tick.shown = False
+    tick.displayed = False
     timer.start()
     refs["timer"] = timer
     LOG.info("ui shown, event loop starting")
 
-    def keys(e):
+    def keys(e):  # installed as MainWin.keyPressEvent below (real override, not instance attr)
         if e.key() == Qt.Key.Key_P:
             sidew.hide()
             win.showFullScreen()
@@ -470,21 +531,9 @@ def main_ui():
             win.showNormal()
             sidew.show()
 
-    class MainWin(QMainWindow):
-        def closeEvent(self, e):
-            t = refs.get("timer")
-            if t is not None:
-                t.stop()
-            co.shutdown(timeout=30.0)
-            e.accept()
-
-    # rehost into close-aware window
-    main2 = MainWin()
-    main2.setWindowTitle("Her — live (P=clean)")
-    main2.setCentralWidget(c)
-    main2.keyPressEvent = keys
-    main2.resize(1100, 640)
-    main2.show()
+    refs["keys"] = keys
+    win.resize(1100, 640)
+    win.show()
     rc = app.exec()
     co.shutdown(timeout=15.0)
     stop.set()
