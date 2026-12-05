@@ -81,6 +81,8 @@ class Coordinator:
         self.A = A
         self.chat = ChatSession()
         self.vis = None
+        self.audio = None  # AudioSystem, opened via ensure_audio
+        self.audio_status = "closed"
         self.runs = Path(runs_dir or BASE / "runs_live")
         self.runs.mkdir(exist_ok=True)
         self.state = "boot"
@@ -104,6 +106,25 @@ class Coordinator:
         self._tele_stop = threading.Event()
         self._last_idx = -1
         self._vram = 0
+
+    def ensure_audio(self, in_device=None, out_device=None):
+        """Open persistent input/output streams. Returns status string."""
+        from live.audio import AudioSystem
+        if self.audio is None:
+            self.audio = AudioSystem()
+        ok, msg = self.audio.open_output(out_device)
+        if not ok:
+            self.audio_status = msg
+            LOG.error("audio output: %s", msg)
+            return msg
+        ok2, msg2 = self.audio.open_input(in_device)
+        msg = "%s; %s" % (msg, msg2)
+        self.audio_status = msg
+        if not ok2:
+            LOG.error("audio input: %s", msg2)
+        else:
+            LOG.info("audio ready: %s", msg)
+        return msg
 
     def ensure_visual(self):
         if self.vis is None:
@@ -228,6 +249,9 @@ class Coordinator:
         m["tts_s"], m["tts_via"] = round(time.perf_counter() - t, 3), via
         if out is None:
             m["error"] = via
+            msg = "tts failed, no speech this turn: %s" % via
+            self.transcript.append(("sys", msg))
+            LOG.error("%s", msg)
             self.state = "listening"
             return m
         done = threading.Event()
@@ -251,6 +275,9 @@ class Coordinator:
             m["collect_timeout"] = True
         if not frames:
             m["error"] = "no frames rendered"
+            msg = "render failed for this turn (collect_timeout=%s)" % m.get("collect_timeout", False)
+            self.transcript.append(("sys", msg))
+            LOG.error("%s", msg)
             self.state = "listening"
             return m
         m["frames"] = len(frames)
@@ -270,7 +297,8 @@ class Coordinator:
         except Exception:
             pass
         try:
-            self.A.Player.stop()
+            if self.audio is not None:
+                self.audio.stop_output()
         except Exception:
             pass
         for w in list(self._workers):
@@ -280,13 +308,18 @@ class Coordinator:
         return True
 
     def start_playback(self):
-        if self._player is not None:
-            try:
-                self.A.Player.stop()
-            except Exception:
-                pass
+        if self.audio is None:
+            return None
+        self.audio.stop_output()
         wavs = sorted(self.runs.glob("utt_*.wav"))
-        player = self.A.Player(wavs[-1])
+        try:
+            player = self.A.Player(wavs[-1], system=self.audio)
+        except Exception as e:
+            msg = "playback refused: %s" % e
+            self.transcript.append(("sys", msg))
+            LOG.error("%s", msg)
+            self.state = "listening"
+            return None
         self._player = player
         self._audio_t0 = player.start()
         self._audio_dur = player.duration()
@@ -295,8 +328,8 @@ class Coordinator:
         return self._audio_t0
 
     def current_frame(self):
-        if self.state == "speaking" and self._audio_t0 is not None:
-            el = time.perf_counter() - self._audio_t0
+        if self.state == "speaking" and self._player is not None:
+            el = self._player.pos()  # stream-counted frames, not wall clock
             i = int(el * 25)
             fr = self._frames.get("utt", [])
             if i < len(fr):
@@ -385,17 +418,11 @@ def scripted_turn(text):
 def main_ui():
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QImage, QPixmap
-    from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
+    from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit,
                                    QMainWindow, QPushButton, QTextEdit, QVBoxLayout, QWidget)
     import cv2
     app = QApplication(sys.argv)
     co = Coordinator()
-    co.ensure_visual()
-    co.state = "listening"
-    stop = threading.Event()
-    th = threading.Thread(target=co.listen_loop, args=(stop,), daemon=True)
-    co._listen_thread = th
-    th.start()
     refs = {}
 
     class MainWin(QMainWindow):
@@ -432,9 +459,23 @@ def main_ui():
     row.addWidget(entry, stretch=3)
     row.addWidget(send)
     side.addLayout(row)
+    audrow = QHBoxLayout()
+    mic_sel = QComboBox()
+    spk_sel = QComboBox()
+    mic_sel.addItem("mic: default", -1)
+    spk_sel.addItem("speaker: default", -1)
+    audrow.addWidget(mic_sel, stretch=2)
+    audrow.addWidget(spk_sel, stretch=2)
+    side.addLayout(audrow)
+    testrow = QHBoxLayout()
+    testmic = QPushButton("Test mic")
+    testspk = QPushButton("Test speaker")
+    testrow.addWidget(testmic)
+    testrow.addWidget(testspk)
+    side.addLayout(testrow)
     mic = QPushButton("🎤 Mic 4s")
     side.addWidget(mic)
-    state = QLabel("state: listening")
+    state = QLabel("state: starting…")
     tele = QLabel("telemetry…")
     tele.setWordWrap(True)
     side.addWidget(state)
@@ -453,7 +494,11 @@ def main_ui():
             return
 
         def worker():
-            co.turn_text(text)
+            m = co.turn_text(text)
+            if "error" in m:
+                msg = "turn failed: %s" % m["error"]
+                LOG.error("%s", msg)
+                # surfaced via transcript (synced to UI by tick)
         th = threading.Thread(target=worker, daemon=True)
         co._workers.append(th)
         th.start()
@@ -481,6 +526,52 @@ def main_ui():
     send.clicked.connect(lambda: (do_text(entry.text()), entry.clear()))
     entry.returnPressed.connect(lambda: (do_text(entry.text()), entry.clear()))
     mic.clicked.connect(do_mic)
+
+    def refresh_devices():
+        try:
+            ins, outs = co.audio.devices() if co.audio else ([], [])
+        except Exception:
+            ins, outs = [], []
+        cur_m, cur_s = mic_sel.currentData(), spk_sel.currentData()
+        mic_sel.clear()
+        spk_sel.clear()
+        mic_sel.addItem("mic: default", -1)
+        spk_sel.addItem("speaker: default", -1)
+        for i, label in ins:
+            mic_sel.addItem(label, i)
+        for i, label in outs:
+            spk_sel.addItem(label, i)
+        for box, cur in ((mic_sel, cur_m), (spk_sel, cur_s)):
+            idx = box.findData(cur) if cur is not None else -1
+            box.setCurrentIndex(max(0, idx))
+        return ins, outs
+
+    def on_test_mic():
+        if co.audio is None:
+            co.transcript.append(("sys", "audio not ready yet"))
+            return
+        lvl = co.audio.input_level(1.0)
+        msg = "mic level %.4f (device %s)" % (lvl, co.audio._in_device)
+        co.transcript.append(("sys", msg))
+        LOG.info("%s", msg)
+
+    def on_test_speaker():
+        if co.audio is None:
+            co.transcript.append(("sys", "audio not ready yet"))
+            return
+        import numpy as np
+        sr = co.audio.out_sr
+        t = np.arange(int(sr * 0.5)) / sr
+        tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        n0 = co.audio.frames_played
+        co.audio.play_array(tone, sr)
+        co.transcript.append(("sys", "speaker test: 440 Hz tone queued"))
+        LOG.info("speaker test queued")
+        QTimer.singleShot(1200, lambda: co.transcript.append(
+            ("sys", "speaker test: played %d frames" % (co.audio.frames_played - n0))))
+
+    testmic.clicked.connect(on_test_mic)
+    testspk.clicked.connect(on_test_speaker)
 
     timer = QTimer(win)
     timer.setInterval(40)
@@ -534,6 +625,22 @@ def main_ui():
     refs["keys"] = keys
     win.resize(1100, 640)
     win.show()
+    LOG.info("window shown; loading heavy systems in background")
+
+    stop = threading.Event()
+    co._stop = stop
+
+    def boot():
+        co.ensure_audio()
+        refresh_devices()
+        co.ensure_visual()
+        co.state = "listening"
+        th = threading.Thread(target=co.listen_loop, args=(stop,), daemon=True)
+        co._listen_thread = th
+        th.start()
+        LOG.info("boot complete: audio=%s", co.audio_status)
+
+    threading.Thread(target=boot, daemon=True).start()
     rc = app.exec()
     co.shutdown(timeout=15.0)
     stop.set()
