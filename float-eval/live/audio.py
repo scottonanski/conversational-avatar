@@ -56,9 +56,12 @@ class AudioSystem:
         self.out_sr = out_sr
         self.in_sr = in_sr
         self._out_q = queue.Queue()
+        self._out_part = None  # (buffer, offset): persistent cursor, never requeued
         self._out_stream = None
         self._out_device = None
         self.frames_played = 0
+        self.underruns = 0  # callbacks that starved mid-request
+        self.xruns = 0  # callbacks where the driver reported status != 0
         self._play_active = threading.Event()
         self._in_bufs = collections.deque()
         self._in_lock = threading.Lock()
@@ -88,22 +91,12 @@ class AudioSystem:
 
         def cb(outdata, frames, timing, status):
             if status:
-                pass
-            n = 0
-            while n < frames:
-                try:
-                    chunk = self._out_q.get_nowait()
-                except queue.Empty:
-                    break
-                take = min(len(chunk), frames - n)
-                outdata[n:n + take, 0] = chunk[:take]
-                n += take
-                if take < len(chunk):
-                    self._out_q.put_nowait(chunk[take:])
-            if n < frames:
-                outdata[n:, 0] = 0.0
-            if n:
-                self.frames_played += n
+                self.xruns += 1
+            data, got = self._drain(frames)
+            outdata[:got, 0] = data[:got]
+            if got < frames:
+                outdata[got:, 0] = 0.0
+            if got:
                 self._play_active.set()
             else:
                 self._play_active.clear()
@@ -117,6 +110,38 @@ class AudioSystem:
         except Exception as e:
             self._out_stream = None
             return False, "output open failed: %s" % e
+
+    def _drain(self, n):
+        """Pull up to n frames in exact FIFO order. Partial chunks resume
+        via a persistent cursor, never requeued, so order is provable.
+        Returns (array[n], real-audio-frames). Shortfalls count as
+        underruns and come back as zeros."""
+        parts = []
+        need = n
+        if self._out_part is not None:
+            buf, off = self._out_part
+            take = min(len(buf) - off, need)
+            parts.append(buf[off:off + take])
+            need -= take
+            self._out_part = None if off + take >= len(buf) else (buf, off + take)
+        while need > 0:
+            try:
+                chunk = self._out_q.get_nowait()
+            except queue.Empty:
+                break
+            take = min(len(chunk), need)
+            parts.append(chunk[:take])
+            need -= take
+            if take < len(chunk):
+                self._out_part = (chunk, take)
+        got = sum(len(x) for x in parts)
+        self.frames_played += got
+        if got < n:
+            self.underruns += 1
+        out = np.zeros(n, np.float32)
+        if got:
+            out[:got] = np.concatenate(parts)
+        return out, got
 
     def play_array(self, data, sr):
         """Enqueue mono float audio (resampled to stream rate if needed)."""
@@ -239,16 +264,18 @@ class AudioSystem:
 
 
 # ---- thin wrappers (same signatures as before; now stream-backed) ----
-_default = None
+_shared = None
+
+
+def get_shared():
+    global _shared
+    if _shared is None:
+        _shared = AudioSystem()
+    return _shared
 
 
 def _sys():
-    global _default
-    if _default is None:
-        _default = AudioSystem()
-        _default.open_output()
-        _default.open_input()
-    return _default
+    return get_shared()
 
 
 def record_seconds(path, seconds=4.0, sr=SR):

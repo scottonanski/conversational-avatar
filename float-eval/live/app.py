@@ -111,7 +111,8 @@ class Coordinator:
         """Open persistent input/output streams. Returns status string."""
         from live.audio import AudioSystem
         if self.audio is None:
-            self.audio = AudioSystem()
+            from live.audio import get_shared
+            self.audio = get_shared()
         ok, msg = self.audio.open_output(out_device)
         if not ok:
             self.audio_status = msg
@@ -163,8 +164,7 @@ class Coordinator:
                 v = list(map(int, open("/proc/stat").readline().split()[1:]))
                 return v[3] + v[4], sum(v)
 
-            threading.Thread(target=_sample, daemon=True).start()
-            threading.Thread(target=_sample, daemon=True).start()
+            threading.Thread(target=_sample, daemon=True, name='tele').start()
 
     def _collect(self, tag, done, n_expected=0, quiet=2.0, timeout=45.0):
         """Per-frame assembly from the synchronous demux store. Stops when the

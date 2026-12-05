@@ -105,3 +105,21 @@ telemetry) — not rendering.
    (portrait → prerecorded → live, pixel-verified on the widget) passes
    A/B/C; new runs start behind a "warming up" indicator; every stage logs
    to `/tmp/her.log`.
+
+## Audio orchestration defects (source review, fixed with regression test)
+
+- **Requeue scramble**: the output callback put partially consumed chunks
+  at the TAIL of the queue, letting later samples play first (verified:
+  old logic mismatched 8976/10000 samples). Replaced with a persistent
+  cursor; `live/test_audio_order.py` asserts exact order + continuity
+  across varying block sizes (30,000/30,000 PASS).
+- **No blocking handoff**: the callback never blocks; shortfalls count
+  as underruns and are reported, not hidden.
+- **Single AudioSystem**: the coordinator and all wrappers share one
+  instance; the duplicate telemetry thread is gone.
+- **Error surfacing**: TTS/render failures and invalid audio now land in
+  the transcript and the log with reasons; playback refuses bad files
+  instead of playing silence.
+- **Stream clock**: presentation follows callback-counted frames, not
+  wall-clock estimates. Device selection + Test mic/speaker buttons in
+  the UI; window opens before model load with a warming indicator.
