@@ -1,4 +1,4 @@
-"""Run with ff/bin/python -m unittest tests.unit.test_frame_retention from the Kate app directory.
+"""Run with .venv/bin/python -m unittest tests.unit.test_frame_retention from the Kate app directory.
 
 Regression coverage for the frame-retention fix in VisualEngine.render_frames.
 The per-request Tap class

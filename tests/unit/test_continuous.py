@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
+import os
 import threading
 import time
 
@@ -93,6 +94,7 @@ class HandsFree(TestCase):
     @skipUnless((app.BASE / "models/whisper/tiny/model.bin").is_file() and
                 (app.BASE / "third_party/audio.cpp/audiocpp_server").is_file(),
                 "run setup.sh to install the local speech engines")
+    @patch.dict(os.environ, {"CHAT_BACKEND": "echo"})
     def test_live_ring_vad_finalizes_once_and_transcribes_after_playback_guard(self):
         from scipy.signal import resample_poly
 

@@ -1,4 +1,4 @@
-"""Isolated FLOAT probe. Run with ff/bin/python -m tests.integration.float_window_probe.
+"""Isolated FLOAT probe. Run with .venv/bin/python -m tests.integration.float_window_probe.
 
 Produces matched videos and timing data under runs_state/window_probe.
 Uses the existing production model and inference settings without patching them.

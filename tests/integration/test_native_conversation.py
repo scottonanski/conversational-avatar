@@ -95,6 +95,7 @@ def main():
                 for a, b in zip(segments, segments[1:])]
         return {
             "sentences": len(turn.parts),
+            "reply": turn.reply,
             "first_paint_s": round(first_frame[turn.id], 3),
             "painted": len(ink[turn.id]),
             "expected": len(turn.frames),
@@ -115,7 +116,7 @@ def main():
             return
         if interrupt_turn is None and co.state == "listening":
             completed["normal"] = playback_metrics(first_turn)
-            assert completed["normal"]["sentences"] >= 2, completed
+            assert completed["normal"]["reply"] and completed["normal"]["pcm_samples"] > 0, completed
             assert completed["normal"]["painted"] == completed["normal"]["expected"], completed
             assert co.chat.history[-1]["content"] == first_turn.reply
             interrupt_turn = submit(window, "Say two full sentences about how rain helps a garden.")

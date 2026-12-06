@@ -1,4 +1,5 @@
-"""Run with ff/bin/python -m unittest tests.unit.test_turn_lifecycle from the Kate app directory."""
+"""Run with .venv/bin/python -m unittest tests.unit.test_turn_lifecycle from the Kate app directory."""
+import os
 import tempfile
 import threading
 import unittest
@@ -15,6 +16,9 @@ from app.audio.audio import AudioSystem
 
 class TurnLifecycle(unittest.TestCase):
     def setUp(self):
+        backend = patch.dict(os.environ, {"CHAT_BACKEND": "echo"})
+        backend.start()
+        self.addCleanup(backend.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.co = Coordinator(self.tmp.name)
