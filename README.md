@@ -1,6 +1,12 @@
 # Conversational Avatar
 
-Kate is a desktop avatar you can talk to. She listens through your microphone, speaks her replies, and changes expression as the conversation moves along. You can type to her, or speak over her reply to interrupt when echo cancellation is active. Speech recognition, conversation, voice synthesis, and animation all run on your machine.
+**Meet Kate, a desktop avatar you can talk to.** Speak into your microphone or type a message. Kate talks back and changes expression as the conversation moves between listening, thinking, and speaking. Everything runs on your machine.
+
+[Set up Kate](#set-up-kate) · [Talk with Kate](#talk-with-kate) · [How it works](#how-it-works)
+
+![Kate’s desktop app with her portrait on the left and conversation and microphone controls on the right](docs/kate-desktop.png)
+
+Kate's portrait comes with the app and appears automatically at launch. Setup downloads the pretrained models she uses.
 
 ## Set up Kate
 
@@ -52,6 +58,8 @@ The first launch also downloads the Faster Whisper speech recognition model. Onc
 - **Hands-free microphone** is on by default. **Test mic** and **Test speaker** let you verify your devices.
 - To interrupt Kate, begin speaking while she is talking. For this to work through speakers, the audio status should show **WebRTC echo cancellation**. The route uses the desktop's PulseAudio-compatible audio service, such as PipeWire with `pipewire-pulse`.
 - **Esc** cancels the current reply. The session log is at `/tmp/her.log` if startup or audio needs troubleshooting.
+
+### Choose a conversation model
 
 To try another installed Ollama model for one session, set `AVATAR_OLLAMA_MODEL` when launching. For example, after `ollama pull qwen3.5:4b`:
 
