@@ -1,7 +1,7 @@
 """Run with ff/bin/python -m unittest live.test_frame_retention from float-eval.
 
-Regression coverage for the frame-retention fix in VisualEngine.render_frames
-(efficiency-research/runs/HOST-MEMORY-FINDINGS.md). The per-request Tap class
+Regression coverage for the frame-retention fix in VisualEngine.render_frames.
+The per-request Tap class
 closes over the request's frame dict, and a class always sits in a reference
 cycle. If the dict is not emptied, each reply's frame copies stay in RAM until
 Python's next full garbage collection. No GPU or model is needed: a fake agent

@@ -43,15 +43,11 @@ original PMM research, and changes there do not affect Kate.
   `PYTHONPATH` removed).
 - An end-to-end run through `live/pmm.py` `managed_reply` drove two turns with Granite 4.2 8B on
   an isolated Ollama, against a copy of Kate's existing ledger. Both completed, and the hash chain
-  verified afterwards (183 events, 0 breaks). Record:
-  `efficiency-research/runs/K1-kate-own-pmm/`.
+  verified afterwards (183 events, 0 breaks).
 - Module footprint of one turn: 64 `pmm` modules, `networkx` the only third-party import, and
-  0.28 s for import plus the turn with the LLM stubbed
-  (`efficiency-research/pmm-boundary/BOUNDARY.md`).
+  0.28 s for import plus the turn with the LLM stubbed.
 
 ## Cognitive instructions
 
 Kate's prompts still come from `pmm/runtime/prompts.py`, unchanged from the original PMM.
-Rewriting them for Kate is deliberate future work that Scott will lead. See
-`efficiency-research/pmm-boundary/BOUNDARY.md` §3 for what is runtime protocol and what is
-experimental conditioning.
+Rewriting them for Kate is deliberate future work that Scott will lead.
