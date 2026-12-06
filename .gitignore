@@ -47,4 +47,5 @@ __pycache__/
 
 # ---- local run ledgers, caches, system ----
 .harness/
+*.log
 .DS_Store

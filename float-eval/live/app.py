@@ -11,14 +11,18 @@ Usage:
   ff/bin/python live/app.py --scripted-turn "..." # headless E2E -> review mp4
   ff/bin/python live/app.py                       # full window
 """
-import queue
-import statistics
 import subprocess
 import sys
 import threading
 import time
 import warnings
+from collections import deque
+from concurrent.futures import CancelledError
+from dataclasses import dataclass, field
+from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import logging
 import os
@@ -44,7 +48,8 @@ from live.chat import ChatSession  # noqa: E402
 
 def cpu_pct():
     def rd():
-        v = list(map(int, open("/proc/stat").readline().split()[1:]))
+        with open("/proc/stat") as stat:
+            v = list(map(int, stat.readline().split()[1:]))
         return v[3] + v[4], sum(v)
     try:
         i0, t0 = rd()
@@ -57,9 +62,10 @@ def cpu_pct():
 
 def rss_mb():
     try:
-        for line in open("/proc/self/status"):
-            if line.startswith("VmRSS"):
-                return round(float(line.split()[1]) / 1024)
+        with open("/proc/self/status") as status:
+            for line in status:
+                if line.startswith("VmRSS"):
+                    return round(float(line.split()[1]) / 1024)
     except Exception:
         pass
     return -1
@@ -75,307 +81,326 @@ def vram_mb():
         return -1
 
 
+@dataclass
+class Turn:
+    files: TemporaryDirectory
+    start: float = field(default_factory=time.perf_counter)
+    id: str = field(default_factory=lambda: uuid4().hex)
+    cancel: threading.Event = field(default_factory=threading.Event)
+    text: str = ""
+    reply: str = ""
+    wav: Path | None = None
+    frames: list = field(default_factory=list)
+    player: object = None
+    presented: bool = False
+    motion_tails: object = None
+
+
 class Coordinator:
     def __init__(self, runs_dir=None):
         from live import audio as A
         self.A = A
         self.chat = ChatSession()
         self.vis = None
-        self.audio = None  # AudioSystem, opened via ensure_audio
+        self.audio = None
         self.audio_status = "closed"
         self.runs = Path(runs_dir or BASE / "runs_live")
         self.runs.mkdir(exist_ok=True)
         self.state = "boot"
-        self.transcript = []
-        self.stages = {}
-        self.av_offsets = []
+        self.transcript = deque(maxlen=200)
         self.dropped = 0
-        self.turn_latencies = []
-        self._closing = False
-        self._workers = []
-        self._player = None
-        self._listen_thread = None
-        self._frames = {}
-        self._audio_t0 = None
-        self._pending_play = None
-        self._turn_start = None
+        self.turn_latencies = deque(maxlen=200)
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._idle_cancel = None
+        self._turn = None
+        self._turn_worker = None
+        self._engine_worker = None
+        self._tele_worker = None
         self._last_sil = None
         self._sil_seq = []
-        self._sil_t0 = None
+        self._sil_t0 = 0
         self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
-        self._tele_stop = threading.Event()
         self._last_idx = -1
-        self._vram = 0
 
     def ensure_audio(self, in_device=None, out_device=None):
-        """Open persistent input/output streams. Returns status string."""
-        from live.audio import AudioSystem
-        if self.audio is None:
-            from live.audio import get_shared
-            self.audio = get_shared()
-        ok, msg = self.audio.open_output(out_device)
-        if not ok:
-            self.audio_status = msg
-            LOG.error("audio output: %s", msg)
-            return msg
-        ok2, msg2 = self.audio.open_input(in_device)
-        msg = "%s; %s" % (msg, msg2)
-        self.audio_status = msg
-        if not ok2:
-            LOG.error("audio input: %s", msg2)
-        else:
-            LOG.info("audio ready: %s", msg)
-        return msg
+        self.audio = self.A.get_shared()
+        output_ok, output = self.audio.open_output(out_device)
+        input_ok, capture = self.audio.open_input(in_device)
+        self.audio_status = "%s; %s" % (output, capture)
+        LOG.log(logging.INFO if output_ok and input_ok else logging.WARNING,
+                "audio devices: %s", self.audio_status)
+        return self.audio_status
 
     def ensure_visual(self):
         if self.vis is None:
-            t = time.perf_counter()
             from live.visual import VisualEngine
             self.vis = VisualEngine()
-            self.stages["visual_load_s"] = round(time.perf_counter() - t, 2)
-            self._vram = self.vis.vram_peak
-            LOG.info("visual ready in %.1fs vram=%s", self.stages["visual_load_s"], self._vram)
-            self._tele = {"cpu": -1.0, "ram": -1, "vram": self._vram}
-            self._tele_stop = threading.Event()
 
-            def _sample():
-                while not self._tele_stop.is_set():
-                    try:
-                        i0, t0 = _stat()
-                        time.sleep(0.2)
-                        i1, t1 = _stat()
-                        self._tele["cpu"] = round(100 * (1 - (i1 - i0) / max(1, t1 - t0)), 1)
-                    except Exception:
-                        pass
-                    try:
-                        for line in open("/proc/self/status"):
-                            if line.startswith("VmRSS"):
-                                self._tele["ram"] = round(float(line.split()[1]) / 1024)
-                                break
-                    except Exception:
-                        pass
-                    try:
-                        self._tele["vram"] = self.vis.vram_peak or vram_mb()
-                    except Exception:
-                        pass
-                    self._tele_stop.wait(1.0)
+    def start(self):
+        def boot_and_listen():
+            try:
+                self.ensure_audio()
+                if self._stop.is_set():
+                    return
+                self.ensure_visual()
+                with self._lock:
+                    if self._stop.is_set():
+                        return
+                    self.state = "listening"
+                LOG.info("boot complete: audio=%s", self.audio_status)
+                self.listen_loop(self._stop)
+            except Exception as exc:
+                LOG.exception("avatar startup or listening failed")
+                with self._lock:
+                    if not self._stop.is_set():
+                        self.state = "error"
+                        self.transcript.append(("sys", str(exc)))
 
-            def _stat():
-                v = list(map(int, open("/proc/stat").readline().split()[1:]))
-                return v[3] + v[4], sum(v)
+        def sample():
+            while not self._stop.is_set():
+                self._tele = {"cpu": cpu_pct(), "ram": rss_mb(),
+                              "vram": (self.vis.vram_peak if self.vis else 0) or vram_mb()}
+                self._stop.wait(1)
 
-            threading.Thread(target=_sample, daemon=True, name='tele').start()
-
-    def _collect(self, tag, done, n_expected=0, quiet=2.0, timeout=45.0, errbox=None):
-        """Per-frame assembly from the synchronous demux store. Stops when the
-        request is done AND (expected count reached OR no growth for `quiet`
-        seconds). Absolute `timeout` — never hang a turn; reports ok=False.
-        If errbox gains an "exc" key (worker raised), bails immediately."""
-        first, last_growth, last_n = None, time.perf_counter(), -1
-        t0 = time.perf_counter()
-        while True:
-            if errbox is not None and "exc" in errbox:
-                break
-            with self.vis._demuxlock:
-                n = len(self.vis._demux.get(tag, []))
-                if n and first is None:
-                    first = time.perf_counter()
-            if n != last_n:
-                last_n, last_growth = n, time.perf_counter()
-            if done.is_set() and (n_expected and n >= n_expected
-                                  or time.perf_counter() - last_growth > quiet):
-                break
-            if time.perf_counter() - t0 > timeout:
-                break
-            time.sleep(0.05)
-        failed = errbox is not None and "exc" in errbox
-        ok = bool(done.is_set() and (not n_expected or n >= n_expected)) and not failed
-        with self.vis._demuxlock:
-            got = sorted(self.vis._demux.pop(tag, []))
-        return [f for _, f in got], (first or time.perf_counter()), ok
+        self._engine_worker = threading.Thread(target=boot_and_listen, name="avatar-engine")
+        self._tele_worker = threading.Thread(target=sample, name="avatar-telemetry")
+        self._engine_worker.start()
+        self._tele_worker.start()
 
     def listen_loop(self, stop):
         import soundfile as sf
         import numpy as np
-        LOG.info("listen loop started")
-        p = Path("/tmp/live_silence_10.wav")
-        if not p.exists():
-            sf.write(str(p), np.zeros(16000, np.float32), 16000)
-        n = [0]
-        while not stop.is_set() and not self._closing:
-            if self.state in ("listening", "thinking"):
-                tag = "sil_%d" % int(time.time() * 10)
-                done = threading.Event()
-                err = {}
-                t_chunk = time.perf_counter()
 
-                def w():
-                    try:
-                        self.vis.render(p, emo="S2E", tag=tag)
-                    except BaseException as e:
-                        err["exc"] = e
-                        LOG.error("listen render failed: %r", e)
-                    finally:
-                        done.set()
-                th = threading.Thread(target=w, daemon=True)
-                self._workers.append(th)
-                th.start()
-                fr, _, ok = self._collect(tag, done, n_expected=25, errbox=err)
-                if not ok:
-                    LOG.warning("collect-timeout tag=%s got=%d err=%s", tag, len(fr),
-                                repr(err.get("exc")) if err else None)
-                th.join(timeout=65)
-                n[0] += 1
-                if fr:
-                    if self._last_sil is None:
-                        LOG.info("first listening frame (chunk %d)", n[0])
-                    # Whole chunk retained with its wall-clock start: the
-                    # presenter walks all 25 frames in order at 25 FPS.
-                    self._last_sil = fr[-1]
-                    self._sil_seq = fr
-                    self._sil_t0 = time.perf_counter()
-                elif n[0] <= 3:
-                    LOG.info("chunk %d: no frames", n[0])
-                # Pace generation to the presentation clock: one 1 s chunk
-                # per second of wall time. No faster-than-realtime spinning.
-                sl = 1.0 - (time.perf_counter() - t_chunk)
-                if sl > 0:
-                    stop.wait(sl)
-            else:
-                time.sleep(0.05)
+        with TemporaryDirectory() as directory:
+            wav = Path(directory) / "listening.wav"
+            sf.write(wav, np.zeros(16000, np.float32), 16000)
+            while not (stop.is_set() or self._stop.is_set()):
+                with self._lock:
+                    if self.state in ("listening", "thinking"):
+                        cancel = self._idle_cancel = threading.Event()
+                    else:
+                        cancel = None
+                if cancel is None:
+                    stop.wait(0.05)
+                    continue
+                started = time.perf_counter()
+                try:
+                    frames, _, _, tails = self.vis.render_frames(wav, limit=25, cancel=cancel)
+                    if len(frames) != 25:
+                        raise RuntimeError("listening render returned %d frames" % len(frames))
+                    with self._lock:
+                        if not cancel.is_set() and not stop.is_set():
+                            self.vis.carry = tails
+                            self._sil_seq = frames
+                            self._last_sil = frames[-1]
+                            self._sil_t0 = time.perf_counter()
+                            self._last_idx = -1
+                except CancelledError:
+                    pass
+                except Exception:
+                    LOG.exception("listening render failed")
+                finally:
+                    with self._lock:
+                        self._idle_cancel = None
+                stop.wait(max(0, 1 - (time.perf_counter() - started)))
+
+    def _begin_turn(self):
+        if (self._stop.is_set() or self.state != "listening" or self._turn is not None
+                or (self._turn_worker is not None and self._turn_worker.is_alive())):
+            return None
+        self._turn = Turn(TemporaryDirectory(prefix="turn_", dir=self.runs))
+        self.state = "thinking"
+        return self._turn
+
+    def submit_turn(self, text=None):
+        with self._lock:
+            turn = self._begin_turn()
+            if turn is None:
+                return False
+            self._turn_worker = threading.Thread(target=self._prepare_turn, args=(turn, text),
+                                                 name="avatar-turn")
+            self._turn_worker.start()
+            return True
 
     def turn_text(self, text):
-        m, t_all = {}, time.perf_counter()
-        self._turn_start = t_all
-        self.state = "thinking"
-        t = time.perf_counter()
-        reply = self.chat.respond(text)
-        m["llm_s"] = round(time.perf_counter() - t, 3)
-        self.transcript.append(("you", text))
-        self.transcript.append(("her", reply))
-        self.transcript = self.transcript[-200:]
-        wav = self.runs / ("utt_%d.wav" % int(time.time() * 10))
-        t = time.perf_counter()
-        out, via = self.A.synthesize(reply, wav)
-        m["tts_s"], m["tts_via"] = round(time.perf_counter() - t, 3), via
-        if out is None:
-            m["error"] = via
-            msg = "tts failed, no speech this turn: %s" % via
-            self.transcript.append(("sys", msg))
-            LOG.error("%s", msg)
-            self.state = "listening"
-            return m
-        done = threading.Event()
-        err = {}
-
-        def worker():
-            try:
-                self.vis.render(out, emo="S2E", tag="utt")
-            except BaseException as e:
-                err["exc"] = e
-                LOG.error("turn render failed: %r", e)
-            finally:
-                done.set()
-        th = threading.Thread(target=worker, daemon=True)
-        self._workers.append(th)
-        th.start()
-        t = time.perf_counter()
+        """Synchronous preparation for the scripted diagnostic."""
+        with self._lock:
+            turn = self._begin_turn()
+            if turn is None:
+                return {"error": "avatar is busy"}
+            self._turn_worker = threading.current_thread()
         try:
-            n_exp = self.A.expected_video_frames(out)
-        except Exception as e:
-            LOG.warning("expected-frames probe failed: %r", e)
-            n_exp = 0
-        frames, first_arrival, ok = self._collect("utt", done, n_expected=n_exp, errbox=err)
-        m["render_ttff_s"] = round(first_arrival - t, 3)
-        th.join(timeout=65)
-        if "exc" in err:
-            m["error"] = "render exception: %r" % err["exc"]
-            msg = "turn failed: %s" % m["error"]
-            self.transcript.append(("sys", msg))
-            LOG.error("%s", msg)
+            return self._prepare_turn(turn, text)
+        finally:
+            with self._lock:
+                if self._turn_worker is threading.current_thread():
+                    self._turn_worker = None
+
+    def _require_active(self, turn):
+        if self._turn is not turn or turn.cancel.is_set() or self._stop.is_set():
+            raise CancelledError()
+
+    def _prepare_turn(self, turn, text):
+        metrics = {"turn_id": turn.id}
+        try:
+            if text is None:
+                with TemporaryDirectory() as directory:
+                    mic = Path(directory) / "mic.wav"
+                    self.A.record_seconds(mic, 4.0)
+                    with self._lock:
+                        self._require_active(turn)
+                    text, via = self.A.transcribe(mic)
+                    if not text:
+                        raise RuntimeError("microphone: %s" % via)
+            with self._lock:
+                self._require_active(turn)
+                turn.text = text
+                self.transcript.append(("you", text))
+            started = time.perf_counter()
+            reply = self.chat.generate(text)
+            metrics["llm_s"] = round(time.perf_counter() - started, 3)
+            with self._lock:
+                self._require_active(turn)
+                turn.reply = reply
+            started = time.perf_counter()
+            wav, via = self.A.synthesize(reply, Path(turn.files.name) / "speech.wav")
+            metrics.update(tts_s=round(time.perf_counter() - started, 3), tts_via=via)
+            if wav is None:
+                raise RuntimeError(via)
+            import soundfile as sf
+            info = sf.info(wav)
+            if info.frames > self.A.MAX_SPEECH_SECONDS * info.samplerate:
+                raise RuntimeError("speech exceeds the %d-second playback limit" %
+                                   self.A.MAX_SPEECH_SECONDS)
+            expected = self.A.expected_video_frames(wav)
+            with self._lock:
+                self._require_active(turn)
+                if self._idle_cancel is not None:
+                    self._idle_cancel.set()
+                self.state = "rendering"
+            frames, first, wall, tails = self.vis.render_frames(
+                wav, limit=expected, cancel=turn.cancel)
+            if not frames or len(frames) != expected:
+                raise RuntimeError("rendered %d frames, expected %d" % (len(frames), expected))
+            with self._lock:
+                self._require_active(turn)
+                turn.wav, turn.frames, turn.motion_tails = wav, frames, tails
+                self.state = "ready"
+            metrics.update(render_ttff_s=round(first, 3), render_wall_s=round(wall, 3),
+                           frames=len(frames), turn_s=round(time.perf_counter() - turn.start, 3))
+        except CancelledError:
+            metrics["error"] = "turn cancelled"
+        except Exception as exc:
+            metrics["error"] = str(exc)
+            with self._lock:
+                if self._turn is turn:
+                    self._turn = None
+                    turn.files.cleanup()
+                    self.state = "listening"
+                    self.transcript.append(("sys", "turn failed: %s" % exc))
+                    LOG.exception("turn %s failed", turn.id)
+        finally:
+            with self._lock:
+                if self._turn is not turn:
+                    turn.files.cleanup()
+        return metrics
+
+    def cancel_turn(self):
+        with self._lock:
+            turn = self._turn
+            if turn is None:
+                return
+            turn.cancel.set()
+            if turn.player is not None:
+                turn.player.stop()
+                self.chat.complete(turn.text, turn.reply, interrupted=True)
+            self._turn = None
+            if turn.wav is not None:
+                turn.files.cleanup()
+            self._last_idx = -1
             self.state = "listening"
-            return m
-        if not ok:
-            m["collect_timeout"] = True
-        if not frames:
-            m["error"] = "no frames rendered"
-            msg = "render failed for this turn (collect_timeout=%s)" % m.get("collect_timeout", False)
-            self.transcript.append(("sys", msg))
-            LOG.error("%s", msg)
-            self.state = "listening"
-            return m
-        m["frames"] = len(frames)
-        m["render_wall_s"] = round(time.perf_counter() - t, 3)
-        self._frames["utt"] = frames
-        self._pending_play = out
-        m["turn_s"] = round(time.perf_counter() - t_all, 3)
-        return m
 
     def shutdown(self, timeout=30.0):
-        """Orderly teardown: no new work, stop audio, join workers, THEN exit.
-        Never tear down the interpreter with a worker inside a CUDA call
-        (that path ends in std::terminate -> SIGABRT; backtrace on file)."""
-        self._closing = True
-        try:
-            self._tele_stop.set()
-        except Exception:
-            pass
-        try:
-            if self.audio is not None:
-                self.audio.stop_output()
-        except Exception:
-            pass
-        for w in list(self._workers):
-            w.join(timeout=max(0.1, timeout / max(1, len(self._workers))))
-        if self._listen_thread is not None:
-            self._listen_thread.join(timeout=5)
+        with self._lock:
+            self._stop.set()
+            self.cancel_turn()
+            if self._idle_cancel is not None:
+                self._idle_cancel.set()
+            self.state = "closing"
+        deadline = time.monotonic() + timeout
+        for worker in (self._turn_worker, self._engine_worker, self._tele_worker):
+            if worker is not None and worker is not threading.current_thread():
+                worker.join(max(0, deadline - time.monotonic()))
+        if any(w is not None and w is not threading.current_thread() and w.is_alive()
+               for w in (self._turn_worker, self._engine_worker, self._tele_worker)):
+            return False
+        if self.audio is not None:
+            self.audio.close()
+        self.vis = None
         return True
 
     def start_playback(self):
-        if self.audio is None:
-            return None
-        self.audio.stop_output()
-        wavs = sorted(self.runs.glob("utt_*.wav"))
-        try:
-            player = self.A.Player(wavs[-1], system=self.audio)
-        except Exception as e:
-            msg = "playback refused: %s" % e
-            self.transcript.append(("sys", msg))
-            LOG.error("%s", msg)
-            self.state = "listening"
-            return None
-        self._player = player
-        self._audio_t0 = player.start()
-        self._audio_dur = player.duration()
-        self._last_idx = -1
-        self.state = "speaking"
-        return self._audio_t0
+        with self._lock:
+            if self.state != "ready" or self._turn is None:
+                return
+            turn = self._turn
+            try:
+                if self.audio is None:
+                    raise RuntimeError("audio output unavailable")
+                turn.player = self.A.Player(turn.wav, system=self.audio)
+                turn.player.start()
+            except Exception as exc:
+                self._turn = None
+                turn.files.cleanup()
+                self.state = "listening"
+                self.transcript.append(("sys", "playback refused: %s" % exc))
+                LOG.exception("turn %s playback failed", turn.id)
+                return
+            self.transcript.append(("her", turn.reply))
+            self._last_idx = -1
+            self.state = "speaking"
+
+    def mark_presented(self):
+        with self._lock:
+            turn = self._turn
+            if self.state == "speaking" and turn is not None and not turn.presented:
+                turn.presented = True
+                elapsed = round(time.perf_counter() - turn.start, 3)
+                self.turn_latencies.append(elapsed)
+                LOG.info("turn %s first speaking pixmap submitted after %.3fs", turn.id, elapsed)
 
     def current_frame(self):
-        if self.state == "speaking" and self._player is not None:
-            el = self._player.pos()  # stream-counted frames, not wall clock
-            i = int(el * 25)
-            fr = self._frames.get("utt", [])
-            if i < len(fr):
-                if self._last_idx >= 0 and i > self._last_idx + 1:
-                    self.dropped += i - self._last_idx - 1
-                self._last_idx = i
-                off = el - (i / 25.0)
-                self.av_offsets.append(off)
-                if not self.turn_latencies and self._turn_start:
-                    self.turn_latencies.append(round(time.perf_counter() - self._turn_start, 3))
-                return fr[i], "speaking", off
-            self.state = "listening"
-            return (fr[-1] if fr else self._last_sil), "speaking-tail", 0.0
-        seq = self._sil_seq
-        if not seq:
-            return None, self.state, 0.0
-        el = time.perf_counter() - (self._sil_t0 or time.perf_counter())
-        i = min(int(el * 25), len(seq) - 1)
-        if self._last_idx >= 0 and i > self._last_idx + 1:
-            self.dropped += i - self._last_idx - 1
-        self._last_idx = i
-        return seq[i], self.state, 0.0
+        with self._lock:
+            turn = self._turn
+            if self.state == "speaking" and turn is not None:
+                stream = self.audio._out_stream
+                if stream is None or not stream.active:
+                    self.cancel_turn()
+                    self.transcript.append(("sys", "audio output stopped during playback"))
+                elif time.perf_counter() - turn.player.t0 > turn.player.duration() + 5:
+                    self.cancel_turn()
+                    self.transcript.append(("sys", "audio output stalled during playback"))
+                elif turn.player.completed():
+                    self.chat.complete(turn.text, turn.reply)
+                    self.vis.carry = turn.motion_tails
+                    self._turn = None
+                    turn.files.cleanup()
+                    self.state = "listening"
+                    self._last_idx = -1
+                    self._sil_seq = [turn.frames[-1]]
+                    self._sil_t0 = time.perf_counter()
+                    return turn.frames[-1], "speaking-tail", 0.0
+                else:
+                    i = min(int(turn.player.pos() * 25), len(turn.frames) - 1)
+                    if self._last_idx >= 0 and i > self._last_idx + 1:
+                        self.dropped += i - self._last_idx - 1
+                    self._last_idx = i
+                    return turn.frames[i], "speaking", 0.0
+            if not self._sil_seq:
+                return None, self.state, 0.0
+            i = min(int((time.perf_counter() - self._sil_t0) * 25), len(self._sil_seq) - 1)
+            return self._sil_seq[i], self.state, 0.0
 
 
 def selftest():
@@ -407,36 +432,36 @@ def scripted_turn(text):
     import numpy as np
     co = Coordinator()
     co.ensure_visual()
-    stop = threading.Event()
-    th = threading.Thread(target=co.listen_loop, args=(stop,), daemon=True)
     co.state = "listening"
-    th.start()
-    m = co.turn_text(text)
-    print(__import__("json").dumps(m, indent=2))
-    stop.set()
-    if "error" in m:
-        return 1
-    fr = co._frames.get("utt", [])
-    if not fr:
-        print("no frames rendered")
-        return 1
-    vw = cv2.VideoWriter(str(co.runs / "_v.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
-                         25, (fr[0].shape[1], fr[0].shape[0]))
-    for f in fr:
-        vw.write(cv2.cvtColor(f, cv2.COLOR_RGB2BGR))
-    vw.release()
-    wavs = sorted(co.runs.glob("utt_*.wav"))
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(co.runs / "_v.mp4"),
-                    "-i", str(wavs[-1]), "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-shortest", str(co.runs / "scripted_turn.mp4")], check=True)
-    (co.runs / "_v.mp4").unlink()
-    strip = np.hstack([cv2.resize(cv2.cvtColor(f, cv2.COLOR_RGB2BGR), (200, 200))
-                       for f in fr[::max(1, len(fr) // 6)][:6]])
-    cv2.imwrite(str(co.runs / "scripted_strip.png"), strip)
-    print("review:", co.runs / "scripted_turn.mp4")
-    co.shutdown(timeout=30.0)
-    stop.set()
-    return 0
+    try:
+        metrics = co.turn_text(text)
+        print(__import__("json").dumps(metrics, indent=2))
+        if "error" in metrics:
+            return 1
+        turn = co._turn
+        frames = turn.frames
+        with TemporaryDirectory() as directory:
+            video = str(Path(directory) / "video.mp4")
+            writer = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"),
+                                     25, (frames[0].shape[1], frames[0].shape[0]))
+            try:
+                if not writer.isOpened():
+                    raise RuntimeError("could not create scripted video")
+                for frame in frames:
+                    writer.write(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+            finally:
+                writer.release()
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video,
+                            "-i", str(turn.wav), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", str(co.runs / "scripted_turn.mp4")],
+                           check=True)
+        strip = np.hstack([cv2.resize(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR), (200, 200))
+                          for frame in frames[::max(1, len(frames) // 6)][:6]])
+        cv2.imwrite(str(co.runs / "scripted_strip.png"), strip)
+        print("review:", co.runs / "scripted_turn.mp4")
+        return 0
+    finally:
+        co.shutdown()
 
 
 def main_ui():
@@ -451,11 +476,12 @@ def main_ui():
 
     class MainWin(QMainWindow):
         def closeEvent(self, e):
-            t = refs.get("timer")
-            if t is not None:
-                t.stop()
+            if not co.shutdown(timeout=0.05):
+                e.ignore()
+                QTimer.singleShot(150, self.close)
+                return
+            refs["timer"].stop()
             LOG.info("window closed by user")
-            co.shutdown(timeout=30.0)
             e.accept()
 
         def keyPressEvent(self, e):
@@ -468,6 +494,7 @@ def main_ui():
     win = MainWin()
     win.setWindowTitle("Her — live (P=clean)")
     img = QLabel("warming up — loading model…", alignment=Qt.AlignmentFlag.AlignCenter)
+    img.setObjectName("avatar-face")
     img.setMinimumSize(480, 480)
     img.setStyleSheet("background:black;color:#888;font-size:18px;")
     side = QVBoxLayout()
@@ -504,52 +531,24 @@ def main_ui():
     tele.setWordWrap(True)
     side.addWidget(state)
     side.addWidget(tele)
-    side.addWidget(QLabel("P = her only • ESC exits"))
+    side.addWidget(QLabel("P = her only • ESC exits fullscreen or cancels turn"))
     lay = QHBoxLayout()
     lay.addWidget(img, stretch=3)
     lay.addWidget(sidew)
     c = QWidget()
     c.setLayout(lay)
     win.setCentralWidget(c)
-    shown = {"n": 0}
+    shown = ()
+    devices_refreshed = False
 
-    def do_text(text):
-        if not text.strip() or co._closing:
-            return
+    def do_text():
+        text = entry.text().strip()
+        if text and co.submit_turn(text):
+            entry.clear()
 
-        def worker():
-            m = co.turn_text(text)
-            if "error" in m:
-                msg = "turn failed: %s" % m["error"]
-                LOG.error("%s", msg)
-                # surfaced via transcript (synced to UI by tick)
-        th = threading.Thread(target=worker, daemon=True)
-        co._workers.append(th)
-        th.start()
-
-    def do_mic():
-        def worker():
-            co.state = "thinking"
-            import tempfile
-            p = Path(tempfile.gettempdir()) / "live_mic.wav"
-            try:
-                co.A.record_seconds(p, 4.0)
-                text, via = co.A.transcribe(p)
-                co.transcript.append(("sys", "heard via %s" % via))
-                if text:
-                    co.turn_text(text)
-                else:
-                    co.state = "listening"
-            except Exception as e:
-                co.transcript.append(("sys", "mic error: %s" % e))
-                co.state = "listening"
-        th = threading.Thread(target=worker, daemon=True)
-        co._workers.append(th)
-        th.start()
-
-    send.clicked.connect(lambda: (do_text(entry.text()), entry.clear()))
-    entry.returnPressed.connect(lambda: (do_text(entry.text()), entry.clear()))
-    mic.clicked.connect(do_mic)
+    send.clicked.connect(do_text)
+    entry.returnPressed.connect(do_text)
+    mic.clicked.connect(lambda: co.submit_turn())
 
     def refresh_devices():
         try:
@@ -587,12 +586,17 @@ def main_ui():
         sr = co.audio.out_sr
         t = np.arange(int(sr * 0.5)) / sr
         tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
-        n0 = co.audio.frames_played
-        co.audio.play_array(tone, sr)
+        if co.state != "listening":
+            return
+        try:
+            playback = co.audio.play_array(tone, sr)
+        except RuntimeError as exc:
+            co.transcript.append(("sys", "speaker test: %s" % exc))
+            return
         co.transcript.append(("sys", "speaker test: 440 Hz tone queued"))
         LOG.info("speaker test queued")
         QTimer.singleShot(1200, lambda: co.transcript.append(
-            ("sys", "speaker test: played %d frames" % (co.audio.frames_played - n0))))
+            ("sys", "speaker test: played %d frames" % playback.consumed)))
 
     testmic.clicked.connect(on_test_mic)
     testspk.clicked.connect(on_test_speaker)
@@ -601,39 +605,36 @@ def main_ui():
     timer.setInterval(40)
 
     def tick():
-        if tick.n == 0:
-            LOG.info("first UI tick")
-        tick.n += 1
-        while shown["n"] < len(co.transcript):
-            who, text = co.transcript[shown["n"]]
-            hist.append("<b>%s:</b> %s" % (who, text))
-            shown["n"] += 1
-        if co._pending_play is not None:
-            co.start_playback()
-            co._pending_play = None
-        fr, mode, off = co.current_frame()
-        if fr is not None:
-            h, w, _ = fr.shape
-            pm = QPixmap.fromImage(QImage(fr.data, w, h, 3 * w,
-                                          QImage.Format.Format_RGB888).copy())
-            img.setPixmap(pm.scaled(img.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                    Qt.TransformationMode.SmoothTransformation))
-            if not tick.displayed:
-                tick.displayed = True
-                LOG.info("first frame presented on screen, mode=%s", mode)
+        nonlocal shown, devices_refreshed
+        if not devices_refreshed and co.audio_status != "closed":
+            refresh_devices()
+            devices_refreshed = True
+        with co._lock:
+            messages = tuple(co.transcript)
+        if messages != shown:
+            hist.setHtml("<br>".join(f"<b>{who}:</b> {escape(text)}" for who, text in messages))
+            hist.verticalScrollBar().setValue(hist.verticalScrollBar().maximum())
+            shown = messages
+        co.start_playback()
+        frame, mode, _ = co.current_frame()
+        if frame is not None:
+            h, w, _ = frame.shape
+            pixmap = QPixmap.fromImage(QImage(frame.data, w, h, 3 * w,
+                                             QImage.Format.Format_RGB888).copy())
+            img.setPixmap(pixmap.scaled(img.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation))
+            if mode == "speaking":
+                co.mark_presented()
+        available = co.state == "listening"
+        for control in (send, mic, testspk):
+            control.setEnabled(available)
         state.setText("state: %s" % mode)
-        offs = co.av_offsets[-50:]
         t = co._tele
-        tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • A/V %.3fs • drop %d • turn %s" % (
-            t["cpu"], t["ram"], t["vram"],
-            (statistics.mean(offs) if offs else 0.0),
-            co.dropped + (co.vis.dropped if co.vis else 0),
-            (co.turn_latencies[-1] if co.turn_latencies else "—")))
+        tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s" % (
+            t["cpu"], t["ram"], t["vram"], co.dropped,
+            (f"{co.turn_latencies[-1]:.3f}s" if co.turn_latencies else "—")))
 
     timer.timeout.connect(tick)
-    tick.n = 0
-    tick.shown = False
-    tick.displayed = False
     timer.start()
     refs["timer"] = timer
     LOG.info("ui shown, event loop starting")
@@ -645,29 +646,17 @@ def main_ui():
         elif e.key() == Qt.Key.Key_Escape and not sidew.isVisible():
             win.showNormal()
             sidew.show()
+        elif e.key() == Qt.Key.Key_Escape:
+            co.cancel_turn()
 
     refs["keys"] = keys
     win.resize(1100, 640)
     win.show()
     LOG.info("window shown; loading heavy systems in background")
 
-    stop = threading.Event()
-    co._stop = stop
-
-    def boot():
-        co.ensure_audio()
-        refresh_devices()
-        co.ensure_visual()
-        co.state = "listening"
-        th = threading.Thread(target=co.listen_loop, args=(stop,), daemon=True)
-        co._listen_thread = th
-        th.start()
-        LOG.info("boot complete: audio=%s", co.audio_status)
-
-    threading.Thread(target=boot, daemon=True).start()
+    co.start()
     rc = app.exec()
-    co.shutdown(timeout=15.0)
-    stop.set()
+    co.shutdown()
     sys.exit(rc)
 
 

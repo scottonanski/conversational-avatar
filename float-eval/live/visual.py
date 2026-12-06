@@ -2,13 +2,12 @@
 
 One StatefulFLOAT agent lives for the whole session. Every request
 (speaking audio, silence listening, silence thinking) carries the previous
-request's motion tails, so the timeline never restarts. Frames stream into
-a timestamped queue; the coordinator displays by presentation time.
+request's motion tails, so the timeline never restarts. Each render owns a bounded frame collection and returns it to its caller.
 
 No reentrancy: one inference at a time (call from a worker thread).
 """
 import argparse
-import queue
+from concurrent.futures import CancelledError
 import sys
 import threading
 import time
@@ -20,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 BASE = HERE.parent
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "fast-float"))
-SOULX = Path("/home/scott/Development/facial-animation-research/soulx-flashhead")
+SOULX = BASE.parent / "soulx-flashhead"
 PORTRAIT = SOULX / "assets_portrait.png"
 
 
@@ -54,77 +53,65 @@ class VisualEngine:
         self.model = st
         self.carry = None
         self.lock = threading.Lock()
-        self.q = queue.Queue(maxsize=400)
         self.vram_peak = 0
         self.dropped = 0
-        # Direct per-tag frame store, filled synchronously by the dispatch
-        # hook (fast dict-append under lock, never blocks the renderer).
-        # No pump thread, no handoff queue: fewer moving parts, no orphans.
-        self._demux = {}
-        self._demuxlock = threading.Lock()
 
-    def _tap(self, tag):
+    def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=10):
+        """Return the frames, timing, and speculative motion tails for this request."""
         from fast_float.streaming.dispatcher import FrameDispatcher
-        eng = self
 
-        class T(FrameDispatcher):
-            def __init__(t):
-                super().__init__()
-                t.t0 = time.perf_counter()
-                t.tag = tag
+        while not cancel.is_set():
+            if self.lock.acquire(timeout=0.05):
+                break
+        else:
+            raise CancelledError()
+        try:
+            if cancel.is_set():
+                raise CancelledError()
+            start = time.perf_counter()
+            frames = {}
+            first = None
+            error = None
 
-            def dispatch(t, idx, frames, pts_ms):
-                # Synchronous dict-append: fast, non-blocking, lossless.
-                # Runs on the pipeline's deliver thread; keep it trivial.
-                arr = np.asarray(frames)
-                try:
-                    with eng._demuxlock:
-                        buf = eng._demux.setdefault(t.tag, [])
-                        for j in range(arr.shape[0]):
-                            buf.append((idx + j, arr[j].copy()))
-                except Exception as e:
-                    eng.dropped += 1
-        return T()
+            class Tap(FrameDispatcher):
+                def dispatch(self, index, batch, pts_ms):
+                    nonlocal first, error
+                    if cancel.is_set():
+                        self.stop()
+                        return
+                    if error is not None:
+                        return
+                    if first is None:
+                        first = time.perf_counter() - start
+                    if index < 0 or index + len(batch) > limit:
+                        error = "renderer exceeded the request's frame budget"
+                        return
+                    for offset, frame in enumerate(batch):
+                        slot = index + offset
+                        if slot in frames:
+                            error = "renderer repeated frame %d" % slot
+                            return
+                        frames[slot] = np.asarray(frame).copy()
 
-    def render(self, audio_path, emo="S2E", seed=15, tag="utt", nfe=10):
-        """Blocking; streams frames into self.q. Returns (n_frames, ttff_s, wall_s)."""
-        import subprocess
-        with self.lock:
-            if self.carry is not None:
-                self.model._carry_state = self.carry
-            tap = self._tap(tag)
-            t0 = time.perf_counter()
-            first = {}
-            orig = tap.dispatch
-
-            def timed_dispatch(idx, frames, pts_ms):
-                if "t" not in first:
-                    first["t"] = time.perf_counter()
-                return orig(idx, frames, pts_ms)
-            tap.dispatch = timed_dispatch
-            n = [0]
-            import fast_float.streaming.dispatcher as _d
-            self.vram_peak = max(self.vram_peak, self._poll_vram())
+            self.model._carry_state = self.carry
+            tap = Tap()
             try:
-                self.agent.run_inference(res_video_path=None, ref_path=str(PORTRAIT),
-                                         audio_path=str(audio_path), emo=emo, nfe=nfe,
-                                         seed=seed, verbose=False, dispatcher=tap)
+                self.agent.run_inference(
+                    res_video_path=None, ref_path=str(PORTRAIT), audio_path=str(audio_path),
+                    emo=emo, nfe=nfe, seed=seed, verbose=False, dispatcher=tap,
+                )
             finally:
-                try:
-                    tap.shutdown(timeout=10)
-                except Exception as e:
-                    print("TAP-SHUTDOWN:", repr(e), flush=True)
-            self.carry = self.model._last_tails
+                tap.shutdown(timeout=10)
+            if cancel.is_set():
+                raise CancelledError()
+            if error or first is None or sorted(frames) != list(range(limit)):
+                self.dropped += 1
+                raise RuntimeError(error or "renderer produced missing frames")
             self.vram_peak = max(self.vram_peak, self._poll_vram())
-            wall = time.perf_counter() - t0
-            return tag, first.get("t", t0) - t0, wall
-
-    def silence(self, seconds=1.0, sr=16000):
-        import soundfile as sf
-        p = Path("/tmp/live_silence_%d.wav" % int(seconds * 10))
-        if not p.exists():
-            sf.write(str(p), np.zeros(int(seconds * sr), np.float32), sr)
-        return self.render(p, emo="S2E", tag="silence")
+            return ([frames[i] for i in range(limit)], first,
+                    time.perf_counter() - start, self.model._last_tails)
+        finally:
+            self.lock.release()
 
     @staticmethod
     def _poll_vram():

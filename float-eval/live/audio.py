@@ -1,15 +1,14 @@
 """Audio — independently managed input/output streams, no sd.rec/sd.play.
 
-AudioSystem owns one persistent OutputStream (callback-counted frames =
-real presentation clock) and one persistent InputStream (ring buffer for
+AudioSystem owns one persistent OutputStream (with a callback sample cursor) and one persistent InputStream (ring buffer for
 continuous capture + level metering). Kokoro TTS stays a subprocess call
 (measured ~2.2 s cold start), but every output is PCM-verified before it
 may reach the speaker, and every failure returns an explicit reason.
 """
 import collections
-import queue
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -65,20 +64,34 @@ def stt_backend():
         return "unavailable (%s)" % e
 
 
+MAX_SPEECH_SECONDS = 30
+
+
+@dataclass
+class Playback:
+    total: int
+    consumed: int = 0
+    cancelled: bool = False
+    dac_end: float | None = None
+
+    @property
+    def completed(self):
+        return not self.cancelled and self.consumed == self.total
+
+
 class AudioSystem:
     """One persistent output stream + one persistent input stream."""
 
     def __init__(self, out_sr=TTS_SR, in_sr=SR, in_seconds=30):
         self.out_sr = out_sr
         self.in_sr = in_sr
-        self._out_q = queue.Queue()
-        self._out_part = None  # (buffer, offset): persistent cursor, never requeued
+        self._out_lock = threading.Lock()
+        self._output = None  # (Playback, PCM)
         self._out_stream = None
         self._out_device = None
         self.frames_played = 0
         self.underruns = 0  # callbacks that starved mid-request
         self.xruns = 0  # callbacks where the driver reported status != 0
-        self._play_active = threading.Event()
         self._in_bufs = collections.deque()
         self._in_lock = threading.Lock()
         self._in_stream = None
@@ -108,14 +121,7 @@ class AudioSystem:
         def cb(outdata, frames, timing, status):
             if status:
                 self.xruns += 1
-            data, got = self._drain(frames)
-            outdata[:got, 0] = data[:got]
-            if got < frames:
-                outdata[got:, 0] = 0.0
-            if got:
-                self._play_active.set()
-            else:
-                self._play_active.clear()
+            self._fill(outdata[:, 0], timing.outputBufferDacTime, status.output_underflow)
 
         try:
             self._out_stream = sd.OutputStream(samplerate=self.out_sr, channels=1,
@@ -124,68 +130,75 @@ class AudioSystem:
             self._out_device = self._out_stream.device if device is None else device
             return True, "output open (device %s)" % (self._out_device,)
         except Exception as e:
-            self._out_stream = None
+            self.close_output()
             return False, "output open failed: %s" % e
 
+    def _fill(self, out, dac_time=None, underflow=False):
+        out.fill(0)
+        # A callback never waits for the producer or cancellation.
+        if not self._out_lock.acquire(blocking=False):
+            if self._output is not None:
+                self.underruns += 1
+            return 0
+        try:
+            if self._output is None:
+                return 0
+            request, pcm = self._output
+            if underflow:
+                self.underruns += 1
+            end = min(request.consumed + len(out), request.total)
+            got = end - request.consumed
+            out[:got] = pcm[request.consumed:end]
+            self.frames_played += got
+            if end == request.total:
+                if dac_time is not None and dac_time > 0:
+                    request.dac_end = dac_time + got / self.out_sr
+                self._output = None
+            request.consumed = end
+            return got
+        finally:
+            self._out_lock.release()
+
     def _drain(self, n):
-        """Pull up to n frames in exact FIFO order. Partial chunks resume
-        via a persistent cursor, never requeued, so order is provable.
-        Returns (array[n], real-audio-frames). Shortfalls count as
-        underruns and come back as zeros."""
-        parts = []
-        need = n
-        if self._out_part is not None:
-            buf, off = self._out_part
-            take = min(len(buf) - off, need)
-            parts.append(buf[off:off + take])
-            need -= take
-            self._out_part = None if off + take >= len(buf) else (buf, off + take)
-        while need > 0:
-            try:
-                chunk = self._out_q.get_nowait()
-            except queue.Empty:
-                break
-            take = min(len(chunk), need)
-            parts.append(chunk[:take])
-            need -= take
-            if take < len(chunk):
-                self._out_part = (chunk, take)
-        got = sum(len(x) for x in parts)
-        self.frames_played += got
-        if got < n:
-            self.underruns += 1
-        out = np.zeros(n, np.float32)
-        if got:
-            out[:got] = np.concatenate(parts)
-        return out, got
+        """Exercise the same fill path as the real callback without a device."""
+        out = np.empty(n, np.float32)
+        return out, self._fill(out)
 
     def play_array(self, data, sr):
-        """Enqueue mono float audio (resampled to stream rate if needed)."""
+        """Submit one bounded PCM request and return its independent cursor."""
         a = np.asarray(data, dtype=np.float32).reshape(-1)
+        if not len(a) or len(a) > MAX_SPEECH_SECONDS * sr:
+            raise ValueError("PCM request must contain at most %d seconds" % MAX_SPEECH_SECONDS)
         if sr != self.out_sr:
             from scipy.signal import resample_poly
             from math import gcd
             g = gcd(int(sr), int(self.out_sr))
             a = resample_poly(a, self.out_sr // g, sr // g).astype(np.float32)
-        for i in range(0, len(a), 4096):
-            self._out_q.put_nowait(a[i:i + 4096].copy())
-        return len(a)
+        a = a.copy()
+        request = Playback(len(a))
+        with self._out_lock:
+            if self._output is not None:
+                raise RuntimeError("output is already playing")
+            self._output = request, a
+        return request
 
     def output_pos(self):
         return self.frames_played / float(self.out_sr)
 
     def stop_output(self):
-        while True:
-            try:
-                self._out_q.get_nowait()
-            except queue.Empty:
-                break
+        with self._out_lock:
+            if self._output is not None:
+                self._output[0].cancelled = True
+                self._output = None
 
     def close_output(self):
+        self.stop_output()
         try:
             if self._out_stream is not None:
-                self._out_stream.stop()
-                self._out_stream.close()
+                try:
+                    self._out_stream.stop()
+                finally:
+                    self._out_stream.close()
         except Exception:
             pass
         self._out_stream = None
@@ -211,7 +224,7 @@ class AudioSystem:
             self._in_device = self._in_stream.device if device is None else device
             return True, "input open (device %s)" % (self._in_device,)
         except Exception as e:
-            self._in_stream = None
+            self.close_input()
             return False, "input open failed: %s" % e
 
     def input_level(self, window=0.5):
@@ -233,11 +246,15 @@ class AudioSystem:
     def close_input(self):
         try:
             if self._in_stream is not None:
-                self._in_stream.stop()
-                self._in_stream.close()
+                try:
+                    self._in_stream.stop()
+                finally:
+                    self._in_stream.close()
         except Exception:
             pass
         self._in_stream = None
+        with self._in_lock:
+            self._in_bufs.clear()
 
     def close(self):
         self.close_output()
@@ -296,16 +313,9 @@ def _sys():
 
 def record_seconds(path, seconds=4.0, sr=SR):
     import soundfile as sf
-    time.sleep(0.1)
     data = _sys().read_seconds(seconds)
-    if len(data) < int(seconds * sr) - sr // 2:
-        # ring too short (e.g. stream just opened): block-capture the remainder
-        import sounddevice as sd
-        missing = int(seconds * sr) - len(data)
-        if missing > 0:
-            rec = sd.rec(missing, samplerate=sr, channels=1, dtype="float32")
-            sd.wait()
-            data = np.concatenate([data, rec[:, 0].astype(np.float32)])
+    if not len(data):
+        raise RuntimeError("microphone stream has supplied no samples")
     sf.write(str(path), data[:int(seconds * sr)], sr)
     return path
 
@@ -326,7 +336,7 @@ def synthesize(text, out_path, voice="bf_emma", lang="en-gb"):
 class Player:
     """Utterance playback through the persistent output stream.
 
-    Clock = callback-counted frames, i.e. actual presentation timing."""
+    The cursor counts submitted frames. Completion uses a DAC time estimate."""
 
     def __init__(self, wav_path, system=None):
         import soundfile as sf
@@ -338,16 +348,26 @@ class Player:
         self.data = data[:, 0].astype(np.float32)
         self.sr_in = sr
         self.t0 = None
-        self._base = 0
+        self.request = None
 
     def start(self):
-        self._base = self.sys.frames_played
-        self.sys.play_array(self.data, self.sr_in)
+        stream = self.sys._out_stream
+        if stream is None or not stream.active:
+            raise RuntimeError("audio output stream is inactive")
+        self.request = self.sys.play_array(self.data, self.sr_in)
         self.t0 = time.perf_counter()
         return self.t0
 
     def pos(self):
-        return max(0.0, (self.sys.frames_played - self._base) / float(self.sys.out_sr))
+        return self.request.consumed / float(self.sys.out_sr)
+
+    def completed(self):
+        request = self.request
+        if not request.completed:
+            return False
+        if request.dac_end is None:
+            return True
+        return self.sys._out_stream.time >= request.dac_end
 
     def duration(self):
         return len(self.data) / float(self.sr_in)

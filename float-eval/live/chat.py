@@ -22,21 +22,36 @@ class ChatSession:
         user_text = (user_text or "").strip()
         if not user_text:
             return ""
-        self.history.append({"role": "user", "content": user_text})
-        reply = self._openai_compat() if self.backend == "openai_compat" else self._echo(user_text)
-        self.history.append({"role": "assistant", "content": reply})
+        reply = self.generate(user_text)
+        self.complete(user_text, reply)
         return reply
+
+    def generate(self, user_text):
+        if self.backend == "openai_compat":
+            offset = int(bool(self.system))
+            messages = self.history[:offset] + self.history[offset:][-18:]
+            messages.append({"role": "user", "content": user_text})
+            return self._openai_compat(messages)
+        return self._echo(user_text)
+
+    def complete(self, user_text, reply, interrupted=False):
+        self.history.extend((
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": "[response interrupted]" if interrupted else reply},
+        ))
+        if len(self.history) > 21:
+            del self.history[1 if self.system else 0:-20]
 
     def _echo(self, text):
         return "I hear you — you said: %s." % text[:280]
 
-    def _openai_compat(self):
+    def _openai_compat(self, messages):
         base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
         model = os.environ.get("LLM_MODEL", "")
         key = os.environ.get("LLM_API_KEY", "")
         if not base or not model:
             return "(openai_compat configured without LLM_BASE_URL/MODEL; check env.)"
-        body = json.dumps({"model": model, "messages": self.history[-20:],
+        body = json.dumps({"model": model, "messages": messages,
                            "max_tokens": 120, "temperature": 0.7}).encode()
         req = urllib.request.Request(base + "/chat/completions", data=body,
             headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})})
