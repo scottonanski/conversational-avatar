@@ -294,6 +294,7 @@ def fidelity_check(audio):
     opt.audio2emotion_path = str(HERE / "models/float" /
                                  "wav2vec-english-speech-emotion-recognition")
     opt.optimization_mode = "none"
+    torch.hub.set_dir(str(HERE / "models/face-alignment"))
     agent = OptimizedInferenceAgent(opt)
     agent.G_opt = agent.G
     st = build_stateful(opt, str(HERE / "models/float" / "float.pth"))

@@ -49,6 +49,8 @@ class MotionTrack:
 
 class VisualEngine:
     def __init__(self, ckpt_dir=None):
+        import gc
+        import torch
         from fast_float.core.inference_optimized import OptimizedInferenceAgent
         from fast_float.core.options import InferenceOptions
         from app.animation.stateful_float import build_stateful
@@ -60,13 +62,13 @@ class VisualEngine:
         opt.audio2emotion_path = str(ckpt / "wav2vec-english-speech-emotion-recognition")
         opt.optimization_mode = "none"
         opt.video_encoder = None
+        # Fast-FLOAT uses the torch hub cache for its face detector and landmarks.
+        torch.hub.set_dir(str(ROOT / "models/face-alignment"))
         agent = OptimizedInferenceAgent(opt)
         st = build_stateful(opt, str(ckpt / "float.pth"))
         agent.G = agent.G_opt = st
         # Single residency: the stock model is now unreferenced dead weight.
         # Collect it and return its blocks to the driver immediately.
-        import gc
-        import torch
         vram_dual = self._poll_vram()
         gc.collect()
         if torch.cuda.is_available():
