@@ -19,3 +19,5 @@ __pycache__/
 /portrait.png
 /idle_detail_review.jpg
 /idle_review_sheet.jpg
+
+/.kate-setup.lock

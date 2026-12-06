@@ -1045,6 +1045,13 @@ if __name__ == "__main__":
         settings()
     except ValueError as error:
         sys.exit(str(error))
+    if not {"--selftest", "--check-mic"}.intersection(sys.argv):
+        from scripts.doctor import check_runtime
+
+        try:
+            check_runtime()
+        except (OSError, ValueError) as error:
+            sys.exit(f"Kate cannot launch. {error}")
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     elif "--check-mic" in sys.argv:

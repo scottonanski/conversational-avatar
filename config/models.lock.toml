@@ -1,0 +1,189 @@
+# Revisions and file contents used by the Kate installer.
+version = 1
+
+[[files]]
+path = "models/float/float.pth"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/float.pth"
+size = 826739645
+sha256 = "f5cd815510908284eca7c5b9e81bdd63fc4cbef761f83bfb8fbe5e2880b2b830"
+
+[[files]]
+path = "models/float/wav2vec-english-speech-emotion-recognition/config.json"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/wav2vec-english-speech-emotion-recognition/config.json"
+size = 2767
+sha256 = "23f6cb8a08a91322d67d9f0f6741bc26ad5b87fde2aece61b0f8ff1d094767e2"
+
+[[files]]
+path = "models/float/wav2vec-english-speech-emotion-recognition/preprocessor_config.json"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/wav2vec-english-speech-emotion-recognition/preprocessor_config.json"
+size = 262
+sha256 = "2c594304e9d9832162bedd5345051df29e8daf458a845cbed58c6ede23ceeae3"
+
+[[files]]
+path = "models/float/wav2vec-english-speech-emotion-recognition/pytorch_model.bin"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/wav2vec-english-speech-emotion-recognition/pytorch_model.bin"
+size = 1266126445
+sha256 = "f6470434ecf20ae93b22284ac83877984fb8765e332037c36a54df6607e3a206"
+
+[[files]]
+path = "models/float/wav2vec2-base-960h/config.json"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/wav2vec2-base-960h/config.json"
+size = 1630
+sha256 = "e18816d9f4bdce9a7e76fff558f5c8761ee0ee56c8a426cd3ce6462dce170e21"
+
+[[files]]
+path = "models/float/wav2vec2-base-960h/model.safetensors"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/wav2vec2-base-960h/model.safetensors"
+size = 377607901
+sha256 = "8aa76ab2243c81747a1f832954586bc566090c83a0ac167df6f31f0fa917d74a"
+
+[[files]]
+path = "models/float/wav2vec2-base-960h/preprocessor_config.json"
+url = "https://huggingface.co/yuvraj108c/float/resolve/91fe8ad510ca97ebd75bdfadb16b973daa1c903c/wav2vec2-base-960h/preprocessor_config.json"
+size = 159
+sha256 = "b225d617c025463b9e157e06afea8b90dc7078fc70b013c533328423e0486b4a"
+
+[[files]]
+path = "models/kokoro/kokoro-82m-q8_0.gguf"
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/680397a54fcb7164b8bbcbb6c124b15f225f0806/Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf"
+size = 189550976
+sha256 = "9a4ca6176460cdc8c7845b804c0bbe85a4791ee3ffff568a3fdadbb708c63f47"
+
+[[files]]
+path = "models/whisper/tiny/config.json"
+url = "https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356/config.json"
+size = 2249
+sha256 = "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8"
+
+[[files]]
+path = "models/whisper/tiny/model.bin"
+url = "https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356/model.bin"
+size = 75538270
+sha256 = "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1"
+
+[[files]]
+path = "models/whisper/tiny/tokenizer.json"
+url = "https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356/tokenizer.json"
+size = 2203239
+sha256 = "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+
+[[files]]
+path = "models/whisper/tiny/vocabulary.txt"
+url = "https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356/vocabulary.txt"
+size = 459861
+sha256 = "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+
+[audio_cpp]
+url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz"
+size = 73750946
+sha256 = "32b0e038296de3ebc4aff83d8b24d8cea4f620c9a7420cfacf1914895d7027f5"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-haswell.so"
+size = 1203264
+sha256 = "8200e65f2f5412af95ba3793f12ba479e9f200e4fbfcb8a6d470045994307767"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-alderlake.so"
+size = 1199168
+sha256 = "06a9e7ac0454b89380e7489930e74ff50de31effa9fadaa1e4c68ca4d424b98f"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-x64.so"
+size = 944328
+sha256 = "8aab9dbf3481f818aa4edbcff765e4cd4536cbf338588eaed6e416d91b660154"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-skylakex.so"
+size = 1438368
+sha256 = "0073e17d41da90dcaa2bf38c7fee9b55262d3bf4822fd8773a8a9f8d559fa86b"
+
+[[audio_cpp.files]]
+path = "libggml-base.so.0.12.0"
+size = 956112
+sha256 = "76ea4062318d5edae8f01a1709a7e9acbff1e0a9e09dc36f830d3bf295c391e9"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-ivybridge.so"
+size = 1128144
+sha256 = "f48cf29f4ca517fce689a105b3d76e330473d5709d7f23348b4ae95efae12d37"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-cooperlake.so"
+size = 1434432
+sha256 = "99255249e64f961a2872fd9aa051acd1393514c7e11118d272c7f5d1389bab8a"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-piledriver.so"
+size = 1123976
+sha256 = "b49fd0fe3d7fab6332e868d9a77685dc146f6ec157507eac5ce71060a060964a"
+
+[[audio_cpp.files]]
+path = "LICENSE"
+size = 10277
+sha256 = "b9523d48ad1651a1ad4d14764212cf224eea3dc350061e6cf701afd586610af7"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-cannonlake.so"
+size = 1438368
+sha256 = "26f0b1586e58cb86e2249bd33e5615694b7c4cb4a61153f3ed6ac4fcb58a774f"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-sse42.so"
+size = 952400
+sha256 = "0dca43de574b8f95ed737c89776ad183913a4dbe4e9c400cb98ae44f981498ea"
+
+[[audio_cpp.files]]
+path = "libggml.so"
+size = 55768
+sha256 = "14fa6f6355283c577beb18311b440c597b7077681ad452267ab80e86fbf8a7d3"
+
+[[audio_cpp.files]]
+path = "audiocpp_server"
+size = 97219696
+sha256 = "bd62239f477edf0289cd58b9ce0600035afea36e188b52681b6b6ea7413e4502"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-zen4.so"
+size = 1434432
+sha256 = "b88c0c0cd62df13b5e85617ad2241f4deed5cd1ef79d56ec7c9cdb3e3cc96bce"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-sandybridge.so"
+size = 1118832
+sha256 = "b67c06979882162b58b91b036f43d142676c6bc511c037a8605c8bf4c527896f"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-cascadelake.so"
+size = 1434272
+sha256 = "6dbc928cc057bd1c9de4b7fcf744ce9f9e383bb2b0c7b0040835258c94e040f1"
+
+[[audio_cpp.files]]
+path = "libggml-base.so.0"
+size = 956112
+sha256 = "76ea4062318d5edae8f01a1709a7e9acbff1e0a9e09dc36f830d3bf295c391e9"
+
+[[audio_cpp.files]]
+path = "libggml.so.0"
+size = 55768
+sha256 = "14fa6f6355283c577beb18311b440c597b7077681ad452267ab80e86fbf8a7d3"
+
+[[audio_cpp.files]]
+path = "libggml.so.0.12.0"
+size = 55768
+sha256 = "14fa6f6355283c577beb18311b440c597b7077681ad452267ab80e86fbf8a7d3"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-icelake.so"
+size = 1434272
+sha256 = "2494bb5f13854aa64e46f4d8a7f212f199aab2c624333b9ad6e1ae9b5d0e9cf0"
+
+[[audio_cpp.files]]
+path = "libggml-base.so"
+size = 956112
+sha256 = "76ea4062318d5edae8f01a1709a7e9acbff1e0a9e09dc36f830d3bf295c391e9"
+
+[[audio_cpp.files]]
+path = "libggml-cpu-sapphirerapids.so"
+size = 1680184
+sha256 = "02da4235b912ce2a84f562e54b1981444b5279e5be0967745195a9e93a4a2f52"

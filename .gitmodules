@@ -1,3 +1,4 @@
 [submodule "kate-fast-float"]
     path = third_party/fast-float
+    ignore = untracked
     url = https://github.com/mohamed-em2m/fast-float.git
