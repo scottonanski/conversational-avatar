@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-SOULX = Path("/home/scott/Development/facial-animation-research/soulx-flashhead")
+SOULX = Path(__file__).resolve().parents[2] / "soulx-flashhead"
 KOKORO = SOULX / "models" / "Kokoro-82M-GGUF" / "Kokoro-82M-GGUF" / "kokoro-82m-q8_0.gguf"
 SR = 16000
 TTS_SR = 24000

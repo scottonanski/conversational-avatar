@@ -1,65 +1,66 @@
 # Conversational Avatar
 
-Kate is a local desktop avatar you can talk to. She animates while listening, preparing a reply, and speaking. You can speak hands-free or type in the transcript panel. With the WebRTC echo-cancelled route active, you can also speak over a reply to interrupt it.
+Kate is a desktop avatar you can talk to. She listens through your microphone, speaks her replies, and changes expression as the conversation moves along. You can type to her, or speak over her reply to interrupt when echo cancellation is active. Speech recognition, conversation, voice synthesis, and animation all run on your machine.
 
-| Component | Live app |
-|---|---|
-| Conversation | Ollama streams replies from Qwen 2.5 1.5B on the CPU. Kate's system prompt is in [`live/chat.py`](float-eval/live/chat.py). |
-| Speech | Faster Whisper transcribes on the CPU. A resident Kokoro server synthesizes the `bf_emma` voice on the CPU. |
-| Animation | Resident StatefulFLOAT carries motion between requests on the GPU. The Qt window follows the audio playback clock while presenting speaking frames. |
+## Set up Kate
 
-## Run Kate
+These steps are for an Ubuntu 24.04 desktop with an NVIDIA driver that supports CUDA 12.6, a microphone, and speakers or headphones. The project was developed on an RTX 3080 with 10 GB of VRAM.
 
-From the repository root on a configured Linux workstation, with Ollama running:
+### 1. Install the desktop tools and clone the repo
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Ollama](https://ollama.com/download/linux). Open a terminal and run:
+
+```bash
+sudo apt install git curl ffmpeg libportaudio2 pulseaudio-utils libgl1 libegl1 libxcb-cursor0 libxkbcommon-x11-0
+git clone --recurse-submodules https://github.com/scottonanski/conversational-avatar.git
+cd conversational-avatar
+```
+
+### 2. Create the Python environment
+
+Run the remaining setup commands from the repository root. This installs Python 3.10, the pinned fast-float environment with CUDA-enabled PyTorch, and the desktop app's speech and UI packages.
+
+```bash
+uv python install 3.10
+UV_PROJECT_ENVIRONMENT="$PWD/float-eval/ff" uv sync --project float-eval/fast-float --python 3.10 --frozen
+uv pip install --python float-eval/ff/bin/python PySide6 sounddevice faster-whisper==1.2.1
+```
+
+### 3. Download the animation and voice models
+
+```bash
+float-eval/ff/bin/hf download yuvraj108c/float --local-dir float-eval/checkpoints
+float-eval/ff/bin/hf download audio-cpp/audio.cpp-gguf Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf \
+  --local-dir soulx-flashhead/models/Kokoro-82M-GGUF
+```
+
+Extract the [audio.cpp Linux x64 CPU package](https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz) into `soulx-flashhead/` so the server is at `soulx-flashhead/audiocpp_server` with its shared libraries beside it.
+
+### 4. Start Ollama and launch Kate
+
+With Ollama running, download the default conversation model and launch the app. If Ollama is installed without a service, run `ollama serve` in a separate terminal first.
 
 ```bash
 ollama pull qwen2.5:1.5b
 ./facial-animation/launch-avatar.sh
 ```
 
-Wait for the app to finish warming up, then speak normally. **Hands-free microphone** is enabled by default. **Test mic** and **Test speaker** check the audio devices. For spoken interruption, check that the audio status reports WebRTC echo cancellation. **Esc** can cancel the current turn from the desktop window.
+The first launch also downloads the Faster Whisper speech recognition model. Once Kate is listening, speak into your microphone or type into the conversation panel.
 
-To try a different local model for a session:
+## Talk with Kate
+
+- **Hands-free microphone** is on by default. **Test mic** and **Test speaker** let you verify your devices.
+- To interrupt Kate, begin speaking while she is talking. For this to work through speakers, the audio status should show **WebRTC echo cancellation**. The route uses the desktop's PulseAudio-compatible audio service, such as PipeWire with `pipewire-pulse`.
+- **Esc** cancels the current reply. The session log is at `/tmp/her.log` if startup or audio needs troubleshooting.
+
+To try another installed Ollama model for one session, set `AVATAR_OLLAMA_MODEL` when launching. For example, after `ollama pull qwen3.5:4b`:
 
 ```bash
-ollama pull qwen3.5:4b
 AVATAR_OLLAMA_MODEL=qwen3.5:4b ./facial-animation/launch-avatar.sh
 ```
 
-The launcher uses `float-eval/ff`, a local Python environment, and enables Ollama and echo cancellation by default. See the [live app guide](float-eval/LIVE.md) for dependencies and the current workstation-specific setup details.
+## How it works
 
-## Measured on the development workstation
+Faster Whisper transcribes your speech, Ollama streams Kate's reply, and Kokoro turns each part into speech. StatefulFLOAT animates the portrait and carries facial motion across listening, thinking, and speaking. Speech and conversation run on the CPU, leaving the GPU for facial animation.
 
-- An RTX 3080 10 GB native Qt fixture run painted **94/94 speaking frames** and submitted all 90,000 audio samples with zero playback underruns. That run used prepared audio and measured Qt paint events.
-- On the i7-10700K, six streamed turns with Kate's prompt took a median **0.58 s** to first text chunk ready for synthesis with Qwen 2.5 1.5B and **3.74 s** with Qwen3.5 4B. Both ran CPU-only, with thinking disabled. The measurements stop before synthesis, facial rendering, and playback.
-
-## Repository map
-
-```
-facial-animation/          photographic listening library + viewers
-  app/                     viewer.py, interactive.py, morph_continuous.py, converse.py
-  tools/                   offline preprocessing (extract/landmarks/segments/graph)
-  library/                 clips.json, graph.json, metrics.csv, landmarks (frames excluded: reproducible)
-  docs/                    PLAN.md, CHECKPOINT1-4.md, INTERACTIVE.md
-soulx-flashhead/           FlashHead ladder (cuDNN GGUF build) + hybrid experiment
-  EXPERIMENT.md            256/512/640/768/800 benchmarks, silence-dissolve finding
-  hybrid/                  HYBRID.md (FAILED: compositing seams), composite script + evidence
-float-eval/                FLOAT + fast-float evaluation + live application  <-- start here
-  EVAL.md                  implementation selection rationale
-  FLOAT.md                 official FLOAT findings (13 s cold TTFF, silence holds, emotion works)
-  FF.md                    fast-float streaming findings (~0.2 s resident TTFF, no incremental audio ingest)
-  STATE.md                 persistent motion state (9.1x handoff jolt -> 2.6x)
-  LIVE.md                  interactive application + lifecycle/reliability findings
-  live/                    the application (chat.py, visual.py, audio.py, app.py)
-  upstream             -> submodule: deepbrainai-research/float (ICCV 2025)
-  fast-float           -> submodule: mohamed-em2m/fast-float (streaming server)
-```
-
-## Licenses
-
-- Original code and experiment records in this repo: MIT (see LICENSE).
-- `soulx-flashhead/src_audio_cpp` (audio.cpp), FLOAT, fast-float: their own
-  licenses apply (MIT/Apache-2.0 for code — see each tree).
-- Model weights are NOT included. FLOAT checkpoints: CC BY-NC-ND 4.0
-  (research-only). Kokoro-82M: Apache-2.0. LTX VAE (FlashHead Lite):
-  OpenRAIL-M — local eval fine, redistribution restricted.
+The [live app guide](float-eval/LIVE.md) covers configuration and diagnostics. The [animation research notes](float-eval/EVAL.md) describe how the rendering approach was chosen. The project code is [MIT-licensed](LICENSE). Model weights and upstream components are distributed separately under their own licenses.

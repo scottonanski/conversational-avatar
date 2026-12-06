@@ -2,30 +2,8 @@
 
 ## Setup and operation
 
-The [root README](../README.md) has the conversational launch commands. The
-development setup uses Linux, a CUDA-capable NVIDIA GPU, and a Python 3.10
-environment at `float-eval/ff` with the fast-float CUDA 12.6 stack, PySide6,
-sounddevice, and Faster Whisper. Ollama serves the CPU chat model at
-`http://127.0.0.1:11434` by default. The WebRTC audio route uses `pactl` and
-requires a PulseAudio-compatible audio server with an echo cancellation module.
-
-Clone with the pinned submodules, or run
-`git submodule update --init --recursive` in an existing clone.
-
-```bash
-git clone --recurse-submodules https://github.com/scottonanski/conversational-avatar.git
-```
-
-Provision these local assets before launching.
-
-- `float-eval/checkpoints/float.pth`, `wav2vec2-base-960h/`, and
-  `wav2vec-english-speech-emotion-recognition/` for StatefulFLOAT. See the
-  [fast-float evaluation](FF.md) for the environment and weights used.
-- The `audiocpp_server` executable and Kokoro 82M Q8 GGUF for resident synthesis.
-  [`live/audio.py`](live/audio.py) currently uses the absolute path
-  `/home/scott/Development/facial-animation-research/soulx-flashhead` for these
-  assets. On a different checkout, adjust `SOULX` in that file to your local
-  `soulx-flashhead` directory and put the GGUF at the `KOKORO` path below it.
+Follow the [root README](../README.md#set-up-kate) to install the environment,
+models, and audio.cpp server. Run the launcher from that guide to start the app.
 
 The launcher defaults to Qwen 2.5 1.5B. Set `AVATAR_OLLAMA_MODEL` for a session
 with another installed model, `AVATAR_OLLAMA_URL` for a different Ollama endpoint,
