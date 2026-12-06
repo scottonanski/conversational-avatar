@@ -3,7 +3,7 @@ MIT License
 Copyright (c) 2026 Scott Onanski
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of the original software and experiment records in this repository, to deal
+of the original K.A.T.E. application software in this repository, to deal
 in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
@@ -22,23 +22,10 @@ SOFTWARE.
 
 ---
 
-SCOPE NOTES (please read before reusing parts of this tree):
+SCOPE
 
-1. This license covers original code, scripts, and experiment documents
-   written for this project (notably everything under float-eval/live/,
-   float-eval/*_test.py, float-eval/run_*.py, facial-animation/app/ and
-   tools/, and all *.md experiment records).
-
-2. Third-party trees keep their own licenses:
-   - float-eval/upstream (deepbrainai-research/float): CC BY-NC-ND 4.0
-     (research-only; inference code only).
-   - float-eval/fast-float (mohamed-em2m/fast-float): MIT (code);
-     the upstream FLOAT weights it runs remain CC BY-NC-ND.
-   - soulx-flashhead/src_audio_cpp (audio.cpp): see that tree's LICENSE.
-   - facial-animation MediaPipe landmarker task: Apache-2.0.
-
-3. No model weights are distributed with this repository. FLOAT
-   checkpoints (float.pth, wav2vec2, emotion encoder) are
-   CC BY-NC-ND 4.0: download them yourself for research use only.
-   Kokoro-82M weights are Apache-2.0. The LTX VAE used by FlashHead Lite
-   is OpenRAIL-M: local evaluation is fine, redistribution is restricted.
+The MIT grant covers original K.A.T.E. application code, scripts, tests and
+documentation. The independent runtime in pmm/ is covered by pmm/LICENSE.md.
+Third-party source, binaries, dependencies, models and the supplied portrait
+are outside this MIT grant. See THIRD_PARTY_NOTICES.md for component terms.
+The archived research tree retains the notices in its own revision.
