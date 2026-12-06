@@ -15,11 +15,17 @@ from pathlib import Path
 
 import numpy as np
 
+from app.config import ROOT, settings
+
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parents[1]
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
-PORTRAIT = BASE / "assets" / "portrait.png"
+def portrait_path():
+    return ROOT / settings()["animation"]["portrait"]
+
+
+PORTRAIT = ROOT / "assets/portrait.png"
 
 
 class MotionTrack:
@@ -73,10 +79,13 @@ class VisualEngine:
         self.vram_peak = 0
         self.dropped = 0
 
-    def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=10, carry=None,
+    def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=None, carry=None,
                       track_motion=False):
         """Return frames, timing and either final tails or an indexed motion track."""
         from fast_float.streaming.dispatcher import FrameDispatcher
+
+        if nfe is None:
+            nfe = settings()["animation"]["sampling_steps"]
 
         while not cancel.is_set():
             if self.lock.acquire(timeout=0.05):
@@ -120,7 +129,7 @@ class VisualEngine:
             tap = Tap()
             try:
                 self.agent.run_inference(
-                    res_video_path=None, ref_path=str(PORTRAIT), audio_path=str(audio_path),
+                    res_video_path=None, ref_path=str(portrait_path()), audio_path=str(audio_path),
                     emo=emo, nfe=nfe, seed=seed, verbose=False, dispatcher=tap,
                 )
             finally:

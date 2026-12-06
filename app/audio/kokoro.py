@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from app.config import settings
+
 
 class _Connection(http.client.HTTPConnection):
     def __init__(self, path, timeout):
@@ -28,7 +30,7 @@ class Kokoro:
             with open(self.directory.name + "/server.log", "w") as log:
                 self.process = subprocess.Popen([
                     str(root / "audiocpp_server"), "--host", "unix:" + self.socket,
-                    "--backend", "cpu", "--threads", "6", "--model", str(model),
+                    "--backend", "cpu", "--threads", str(settings()["voice"]["cpu_threads"]), "--model", str(model),
                     "--family", "kokoro_tts", "--model-id", "kokoro", "--task", "tts",
                     "--mode", "offline", "--no-ui",
                 ], stdout=log, stderr=log)

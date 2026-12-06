@@ -11,22 +11,16 @@ import re
 import urllib.error
 import urllib.request
 
+from app.config import ROOT, settings
 
-KATE_SYSTEM_PROMPT = """Your name is Kate. You are having an ordinary, informal conversation with another person.
 
-You are not a customer service representative or a virtual assistant. Don't ask how you can help, offer assistance, or constantly prompt the other person for questions.
 
-Have opinions, show curiosity, use humour, and respond naturally to the subject of conversation. Sometimes a simple acknowledgement is enough. Sometimes a longer response is appropriate.
-
-Speak like a person, not a chatbot. Avoid rehearsed greetings, excessive politeness, repetitive questions and formulaic responses.
-
-Your responses are spoken aloud. Use natural conversational English."""
 
 
 class ChatSession:
     def __init__(self, backend=None, system=None):
-        self.backend = backend or os.environ.get("CHAT_BACKEND", "echo")
-        self.system = (system or os.environ.get("CHAT_SYSTEM", KATE_SYSTEM_PROMPT)
+        self.backend = backend or os.environ.get("CHAT_BACKEND", settings()["conversation"]["backend"])
+        self.system = (system or os.environ.get("CHAT_SYSTEM") or (ROOT / "config/prompts/chat.txt").read_text(encoding="utf-8").strip()
                        if self.backend != "pmm" else None)
         self.history = []
         self._ollama_target = None
@@ -69,14 +63,16 @@ class ChatSession:
         ]
 
     def _ollama(self, messages, *, warmup=False):
-        base = os.getenv("AVATAR_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-        model = os.getenv("AVATAR_OLLAMA_MODEL", "qwen2.5:1.5b")
+        config = settings()["ollama"]
+        base = os.getenv("AVATAR_OLLAMA_URL", config["url"]).rstrip("/")
+        model = os.getenv("AVATAR_OLLAMA_MODEL", config["model"])
         self._ollama_target = (base, model)
         body = json.dumps({
             "model": model,
             "messages": messages, "stream": not warmup, "think": False, "keep_alive": "10m",
-            "options": {"num_gpu": 0, "num_ctx": 1024, "num_thread": 4,
-                        "num_predict": 96, "temperature": .5},
+            "options": {"num_gpu": config["gpu_layers"], "num_ctx": config["context_size"],
+                        "num_thread": config["cpu_threads"], "num_predict": config["max_reply_tokens"],
+                        "temperature": config["temperature"]},
         }).encode()
         request = urllib.request.Request(base + "/api/chat", data=body,
                                          headers={"Content-Type": "application/json"})

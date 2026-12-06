@@ -45,6 +45,7 @@ sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
 
 from app.chat import ChatSession  # noqa: E402
+from app.config import settings
 
 
 def cpu_pct():
@@ -103,7 +104,7 @@ class Turn:
 
 
 class Coordinator:
-    def __init__(self, runs_dir=None, hands_free=True):
+    def __init__(self, runs_dir=None, hands_free=None):
         from app.audio import audio as A
         self.A = A
         self.chat = ChatSession()
@@ -124,7 +125,7 @@ class Coordinator:
         self._engine_worker = None
         self._tele_worker = None
         self._voice_worker = None
-        self.hands_free = hands_free
+        self.hands_free = settings()["audio"]["hands_free"] if hands_free is None else hands_free
         self.voice_provisional = False
         self._capture_resume = 0.0
         self._voice_interrupt = None
@@ -143,7 +144,7 @@ class Coordinator:
     def ensure_audio(self, in_device=None, out_device=None):
         self.audio = self.A.get_shared()
         route_error = None
-        if (os.getenv("AVATAR_ECHO_CANCEL") == "1"
+        if (os.getenv("AVATAR_ECHO_CANCEL", str(int(settings()["audio"]["echo_cancellation"]))) == "1"
                 and in_device is None and out_device is None and self.audio.echo_route is None):
             from app.audio.duplex import EchoRoute
 
@@ -1040,6 +1041,10 @@ def main_ui():
 
 
 if __name__ == "__main__":
+    try:
+        settings()
+    except ValueError as error:
+        sys.exit(str(error))
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     elif "--check-mic" in sys.argv:

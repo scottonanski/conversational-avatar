@@ -11,9 +11,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.config import ROOT, settings
+
 
 def ollama_target():
-    model = os.getenv("PMM_MODEL")
+    model = os.getenv("PMM_MODEL", settings()["pmm"]["model"])
     if model:
         # Mirror the one-shot CLI's provider prefixes. Other colons belong to model tags.
         prefix, separator, name = model.partition(":")
@@ -23,12 +25,12 @@ def ollama_target():
             model = name
     elif (os.getenv("PMM_PROVIDER") or "ollama").lower() != "ollama":
         return None
-    return (os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+    return (os.getenv("OLLAMA_BASE_URL", settings()["pmm"]["ollama_url"]),
             model or os.getenv("PMM_OLLAMA_MODEL", "llama3"))
 
 
 def managed_reply(text):
-    root = Path(__file__).resolve().parents[2]
+    root = ROOT
     if not (root / "pmm/runtime/oneshot_cli.py").is_file():
         raise RuntimeError(f"Kate's PMM is missing at {root}.")
     python = Path(sys.executable)
@@ -37,7 +39,7 @@ def managed_reply(text):
     ledger = Path(os.getenv("PMM_DB") or state / "kate-pmm/experiment.db").expanduser().resolve()
     ledger.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     command = [str(python.absolute()), "-m", "pmm.runtime.oneshot_cli", "--db", str(ledger)]
-    model = os.getenv("PMM_MODEL")
+    model = os.getenv("PMM_MODEL", settings()["pmm"]["model"])
     if model:
         command.extend(("--model", model))
     target = ollama_target()
@@ -52,7 +54,8 @@ def managed_reply(text):
             process = subprocess.run(
                 command, cwd=root, input=text, capture_output=True, encoding="utf-8",
                 pass_fds=(lock.fileno(),), timeout=210,
-                env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+                env={**{k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+                     "OLLAMA_BASE_URL": os.getenv("OLLAMA_BASE_URL", settings()["pmm"]["ollama_url"])},
             )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("PMM turn timed out. Check the ledger before retrying.") from exc

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from app.config import ROOT, settings
+
 KOKORO_DIR = Path(__file__).resolve().parents[2] / "third_party/audio.cpp"
 KOKORO_MODEL = KOKORO_DIR.parents[1] / "models/kokoro" / "kokoro-82m-q8_0.gguf"
 SR = 16000
@@ -20,13 +22,15 @@ _stt = None
 _stt_lock = threading.Lock()
 
 
-def load_transcriber(model="tiny"):
+def load_transcriber(model=None):
     global _stt
     with _stt_lock:
         if _stt is None:
             from faster_whisper import WhisperModel
 
-            _stt = WhisperModel(model, device="cpu", compute_type="int8")
+            config = settings()["speech_recognition"]
+            model = model or ROOT / config["model"]
+            _stt = WhisperModel(str(model), device=config["device"], compute_type=config["precision"])
         return _stt
 
 
@@ -354,7 +358,7 @@ class AudioSystem:
                 self._kokoro = None
 
     # ---- TTS / STT (unchanged engines, explicit errors, verified output) ----
-    def synthesize(self, text, out_path, voice="bf_lily", lang="en-gb"):
+    def synthesize(self, text, out_path, voice=None, lang=None):
         from app.audio.kokoro import Kokoro
 
         t0 = time.perf_counter()
@@ -366,6 +370,9 @@ class AudioSystem:
                     if self._kokoro is not None:
                         self._kokoro.close()
                     self._kokoro = Kokoro(KOKORO_DIR, KOKORO_MODEL)
+                config = settings()["voice"]
+                voice = voice or config["voice"]
+                lang = lang or config["language"]
                 self._kokoro.speak(text[:MAX_TTS_CHARACTERS], Path(out_path), voice, lang)
         except (OSError, RuntimeError) as e:
             return None, f"tts error: {e}"
@@ -374,10 +381,10 @@ class AudioSystem:
             return None, "tts produced bad audio (%s) %s" % (detail, stats)
         return out_path, "kokoro/%s %.2fs %s" % (voice, time.perf_counter() - t0, stats)
 
-    def transcribe(self, wav_path, model="tiny"):
+    def transcribe(self, wav_path, model=None):
         try:
             segs, _ = load_transcriber(model).transcribe(str(wav_path), beam_size=1)
-            return " ".join(s.text for s in segs).strip(), "faster-whisper/%s" % model
+            return " ".join(s.text for s in segs).strip(), "faster-whisper/%s" % (model or Path(settings()["speech_recognition"]["model"]).name)
         except Exception as e:
             return None, "stt failed: %s" % e
 
@@ -419,7 +426,7 @@ def transcribe(wav_path, model="tiny"):
     return _sys().transcribe(wav_path, model)
 
 
-def synthesize(text, out_path, voice="bf_lily", lang="en-gb"):
+def synthesize(text, out_path, voice=None, lang=None):
     return _sys().synthesize(text, out_path, voice, lang)
 
 
