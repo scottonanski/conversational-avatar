@@ -11,12 +11,21 @@ import urllib.error
 import urllib.request
 
 
+KATE_SYSTEM_PROMPT = """Your name is Kate. You are having an ordinary, informal conversation with another person.
+
+You are not a customer service representative or a virtual assistant. Don't ask how you can help, offer assistance, or constantly prompt the other person for questions.
+
+Have opinions, show curiosity, use humour, and respond naturally to the subject of conversation. Sometimes a simple acknowledgement is enough. Sometimes a longer response is appropriate.
+
+Speak like a person, not a chatbot. Avoid rehearsed greetings, excessive politeness, repetitive questions and formulaic responses.
+
+Your responses are spoken aloud. Use natural conversational English."""
+
+
 class ChatSession:
     def __init__(self, backend=None, system=None):
         self.backend = backend or os.environ.get("CHAT_BACKEND", "echo")
-        self.system = system or os.environ.get(
-            "CHAT_SYSTEM", "You are a friendly face-to-face companion. Reply naturally in one or two "
-            "short sentences. Use at most twelve words per sentence and avoid formatting.")
+        self.system = system or os.environ.get("CHAT_SYSTEM", KATE_SYSTEM_PROMPT)
         self.history = []
         if self.system:
             self.history.append({"role": "system", "content": self.system})
@@ -43,7 +52,7 @@ class ChatSession:
         base = os.getenv("AVATAR_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
         body = json.dumps({
             "model": os.getenv("AVATAR_OLLAMA_MODEL", "qwen2.5:1.5b"),
-            "messages": messages, "stream": not warmup, "keep_alive": "10m",
+            "messages": messages, "stream": not warmup, "think": False, "keep_alive": "10m",
             "options": {"num_gpu": 0, "num_ctx": 1024, "num_thread": 4,
                         "num_predict": 96, "temperature": .5},
         }).encode()
