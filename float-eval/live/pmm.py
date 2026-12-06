@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 
@@ -24,13 +23,14 @@ def ollama_target():
 
 
 def managed_reply(text):
-    external_root = os.getenv("PMM_ROOT")
-    bundled_root = Path(__file__).resolve().parents[1] / "vendor/pmm-runtime"
-    root = Path(external_root or bundled_root).expanduser().resolve()
-    default_python = root / ".venv/bin/python" if external_root else sys.executable
-    python = Path(os.getenv("PMM_PYTHON") or default_python).expanduser()
+    sibling_checkout = Path(__file__).resolve().parents[3] / "persistent-mind-model-v1.0"
+    root = Path(os.getenv("PMM_ROOT") or sibling_checkout).expanduser().resolve()
+    python = Path(os.getenv("PMM_PYTHON") or root / ".venv/bin/python").expanduser()
     if not (root / "pmm/runtime/oneshot_cli.py").is_file() or not os.access(python, os.X_OK):
-        raise RuntimeError("PMM runtime or Python executable unavailable. Check PMM_ROOT and PMM_PYTHON.")
+        raise RuntimeError(
+            f"PMM checkout or Python environment unavailable at {root}. "
+            "Set up the standalone PMM checkout before starting Kate."
+        )
 
     state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
     ledger = Path(os.getenv("PMM_DB") or state / "kate-pmm/experiment.db").expanduser().resolve()
@@ -39,6 +39,9 @@ def managed_reply(text):
     model = os.getenv("PMM_MODEL")
     if model:
         command.extend(("--model", model))
+    target = ollama_target()
+    if target and target[1].partition(":")[0] == "granite4.2":
+        command.append("--spoken")
 
     lock_path = ledger.with_name(ledger.name + ".kate.lock")
     try:

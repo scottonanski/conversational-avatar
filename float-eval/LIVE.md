@@ -17,21 +17,22 @@ runs the model-free smoke check. The desktop session logs to `/tmp/her.log`.
 
 ## Experimental PMM backend
 
-After setting up Kate, run this command from the repository root.
+Set up the standalone `persistent-mind-model-v1.0` repository alongside Kate and install PMM in that checkout's `.venv`. Then run this command from the Kate repository root.
 
 ```bash
 ./facial-animation/launch-pmm.sh
 ```
 
-The adapter runs the bundled PMM code in Kate's Python environment. The
-launcher defaults to `ollama:qwen2.5:1.5b`, which requires a running Ollama
-instance with that model installed. Set `PMM_MODEL` to use a different PMM
+The adapter uses the standalone PMM checkout and its Python environment. The
+launcher defaults to `ollama:granite4.2:8b`, which requires a running Ollama
+instance with that model installed and a PMM checkout with `pmm-turn --spoken`
+support. PMM gives Kate the short conversational reply and processes its
+structured controls separately. Set `PMM_MODEL` to use a different PMM
 model. Models with the `openai:` or `opencode-go:` prefixes also require
 the `openai` Python package in the environment PMM runs in.
 
-To develop against a separate PMM checkout, set `PMM_ROOT` to its path.
-Kate then uses that checkout's `.venv/bin/python` by default. Set
-`PMM_PYTHON` to select a specific Python executable.
+For a checkout in another location, set `PMM_ROOT` to its path. Set
+`PMM_PYTHON` if that checkout uses a Python executable outside `.venv`.
 
 The experimental ledger defaults to `$XDG_STATE_HOME/kate-pmm/experiment.db`
 (`~/.local/state/kate-pmm/experiment.db` when unset). To start fresh, set
