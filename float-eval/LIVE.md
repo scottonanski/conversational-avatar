@@ -15,6 +15,37 @@ to direct audio I/O. Use the on-screen device tests to check that route.
 From the repository root, `./facial-animation/launch-avatar.sh --selftest`
 runs the model-free smoke check. The desktop session logs to `/tmp/her.log`.
 
+## Experimental PMM backend
+
+After setting up Kate, run this command from the repository root.
+
+```bash
+./facial-animation/launch-pmm.sh
+```
+
+The adapter runs the bundled PMM code in Kate's Python environment. The
+launcher defaults to `ollama:qwen2.5:1.5b`, which requires a running Ollama
+instance with that model installed. Set `PMM_MODEL` to use a different PMM
+model. Models with the `openai:` or `opencode-go:` prefixes also require
+the `openai` Python package in the environment PMM runs in.
+
+To develop against a separate PMM checkout, set `PMM_ROOT` to its path.
+Kate then uses that checkout's `.venv/bin/python` by default. Set
+`PMM_PYTHON` to select a specific Python executable.
+
+The experimental ledger defaults to `$XDG_STATE_HOME/kate-pmm/experiment.db`
+(`~/.local/state/kate-pmm/experiment.db` when unset). To start fresh, set
+`PMM_DB` to a new file or point it at a verified copy of an existing ledger.
+Use the same path on restart to retain recorded turns. K.A.T.E. serializes its
+PMM calls for each ledger. Use a local filesystem.
+
+PMM returns the complete visible reply before synthesis begins. The transcript
+shows the recorded reply as soon as PMM returns it and reports playback
+completion separately. Cancelling while PMM is generating skips playback and
+lets the managed turn finish. If speech is interrupted, the full generated reply
+remains in the ledger. Replies beyond the existing Kokoro input or playback
+limits remain recorded and surface a playback error.
+
 ## Earlier prototype measurements
 
 The following records describe the earlier echo/OpenAI-compatible prototype

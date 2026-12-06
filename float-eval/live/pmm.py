@@ -1,0 +1,59 @@
+"""Call PMM's existing one-shot CLI from the avatar's turn worker."""
+import fcntl
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def managed_reply(text):
+    external_root = os.getenv("PMM_ROOT")
+    bundled_root = Path(__file__).resolve().parents[1] / "vendor/pmm-runtime"
+    root = Path(external_root or bundled_root).expanduser().resolve()
+    default_python = root / ".venv/bin/python" if external_root else sys.executable
+    python = Path(os.getenv("PMM_PYTHON") or default_python).expanduser()
+    if not (root / "pmm/runtime/oneshot_cli.py").is_file() or not os.access(python, os.X_OK):
+        raise RuntimeError("PMM runtime or Python executable unavailable. Check PMM_ROOT and PMM_PYTHON.")
+
+    state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
+    ledger = Path(os.getenv("PMM_DB") or state / "kate-pmm/experiment.db").expanduser().resolve()
+    ledger.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    command = [str(python.absolute()), "-m", "pmm.runtime.oneshot_cli", "--db", str(ledger)]
+    model = os.getenv("PMM_MODEL")
+    if model:
+        command.extend(("--model", model))
+
+    lock_path = ledger.with_name(ledger.name + ".kate.lock")
+    try:
+        with lock_path.open("a") as lock:
+            # Leave the lock held by the CLI if this avatar process exits first.
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            process = subprocess.run(
+                command, cwd=root, input=text, capture_output=True, encoding="utf-8",
+                pass_fds=(lock.fileno(),), timeout=210,
+            )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("PMM turn timed out. Check the ledger before retrying.") from exc
+    except OSError as exc:
+        raise RuntimeError(f"PMM turn could not run ({exc.strerror}).") from exc
+
+    try:
+        result = json.loads(process.stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"PMM returned invalid JSON (exit {process.returncode}).") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("PMM returned an invalid result.")
+    if process.returncode or "error" in result:
+        raise RuntimeError(f"PMM CLI failed (exit {process.returncode}): {result.get('error', 'no detail')}")
+    status = result.get("generation_status", "missing status")
+    if status != "complete":
+        failure = result.get("generation_failure") or {}
+        detail = (failure.get("meta") or {}).get("error_category")
+        raise RuntimeError(f"PMM generation failed: {status}" + (f" ({detail})" if detail else ""))
+    reply = result.get("assistant")
+    if not isinstance(reply, str) or not reply.strip():
+        raise RuntimeError("PMM completed the turn without a visible reply.")
+    logging.getLogger("her").info("PMM recorded events %s", result.get("event_range"))
+    return reply

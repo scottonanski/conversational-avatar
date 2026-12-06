@@ -1,8 +1,8 @@
 # Conversational Avatar
 
-**Meet Kate, a desktop avatar you can talk to.** Speak into your microphone or type a message. Kate talks back and changes expression as the conversation moves between listening, thinking, and speaking. Everything runs on your machine.
+**Meet Kate, a desktop avatar you can talk to.** Speak into your microphone or type a message. Kate talks back and changes expression as the conversation moves between listening, thinking, and speaking. The default setup runs on your machine.
 
-[Set up Kate](#set-up-kate) · [Talk with Kate](#talk-with-kate) · [How it works](#how-it-works)
+[Set up Kate](#set-up-kate) · [Talk with Kate](#talk-with-kate) · [Talk to PMM through Kate](#talk-to-pmm-through-kate) · [How it works](#how-it-works)
 
 ![Kate’s desktop app with her portrait on the left and conversation and microphone controls on the right](docs/kate-desktop.png)
 
@@ -67,8 +67,22 @@ To try another installed Ollama model for one session, set `AVATAR_OLLAMA_MODEL`
 AVATAR_OLLAMA_MODEL=qwen3.5:4b ./facial-animation/launch-avatar.sh
 ```
 
+## Talk to PMM through Kate
+
+The Persistent Mind Model (PMM) generates replies and saves conversation turns in a local database so it can draw on earlier exchanges after a restart. In this experimental mode, Kate turns your speech into text, passes it to PMM, then speaks and animates the reply. [Persistent Mind Model repository](https://github.com/scottonanski/persistent-mind-model-v1.0)
+
+Kate includes the PMM code needed to run a conversation turn. After the standard Kate setup, with Ollama running and `qwen2.5:1.5b` installed, start Kate in PMM mode from the repository root.
+
+```bash
+./facial-animation/launch-pmm.sh
+```
+
+Kate's PMM sessions use a separate conversation database at `~/.local/state/kate-pmm/experiment.db` by default. Use the same file to continue across restarts. Set `PMM_MODEL` to choose another model. [PMM configuration and playback details](float-eval/LIVE.md#experimental-pmm-backend)
+
 ## How it works
 
-Faster Whisper transcribes your speech, Ollama streams Kate's reply, and Kokoro turns each part into speech. StatefulFLOAT animates the portrait and carries facial motion across listening, thinking, and speaking. Speech and conversation run on the CPU, leaving the GPU for facial animation.
+Faster Whisper transcribes your speech, Ollama streams Kate's reply, and Kokoro turns each part into speech. StatefulFLOAT animates the portrait and carries facial motion across listening, thinking, and speaking. With the standard launcher, speech and conversation run on the CPU, leaving the GPU for facial animation.
 
-The [live app guide](float-eval/LIVE.md) covers configuration and diagnostics. The [animation research notes](float-eval/EVAL.md) describe how the rendering approach was chosen. The project code is [MIT-licensed](LICENSE). Model weights and upstream components are distributed separately under their own licenses.
+The [live app guide](float-eval/LIVE.md) covers configuration and diagnostics. The [animation research notes](float-eval/EVAL.md) describe how the rendering approach was chosen. Kate's own code is [MIT-licensed](LICENSE). Model weights and upstream components have their own licenses.
+
+Based on the Persistent Mind Model © 2025 Scott O’Nanski. The bundled PMM runtime has its own license. [Bundled PMM source and license](float-eval/vendor/pmm-runtime/README.md)

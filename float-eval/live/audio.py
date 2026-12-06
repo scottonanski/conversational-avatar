@@ -74,6 +74,7 @@ def stt_backend():
 
 
 MAX_SPEECH_SECONDS = 30
+MAX_TTS_CHARACTERS = 600
 
 
 @dataclass
@@ -365,7 +366,7 @@ class AudioSystem:
                     if self._kokoro is not None:
                         self._kokoro.close()
                     self._kokoro = Kokoro(SOULX, KOKORO)
-                self._kokoro.speak(text[:600], Path(out_path), voice, lang)
+                self._kokoro.speak(text[:MAX_TTS_CHARACTERS], Path(out_path), voice, lang)
         except (OSError, RuntimeError) as e:
             return None, f"tts error: {e}"
         ok, detail, stats = verify_wav(out_path)

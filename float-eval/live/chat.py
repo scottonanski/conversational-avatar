@@ -1,6 +1,6 @@
 """Chat — interchangeable LLM backend with ordinary session history.
 
-Backends: ollama (local streaming) | echo (diagnostic) | openai_compat (any OpenAI-compatible
+Backends: ollama (local streaming) | echo (diagnostic) | pmm (persistent managed turn) | openai_compat (any OpenAI-compatible
 /chat/completions endpoint via stdlib urllib; CHAT_BACKEND=openai_compat
 plus LLM_BASE_URL / LLM_API_KEY / LLM_MODEL).
 """
@@ -25,7 +25,8 @@ Your responses are spoken aloud. Use natural conversational English."""
 class ChatSession:
     def __init__(self, backend=None, system=None):
         self.backend = backend or os.environ.get("CHAT_BACKEND", "echo")
-        self.system = system or os.environ.get("CHAT_SYSTEM", KATE_SYSTEM_PROMPT)
+        self.system = (system or os.environ.get("CHAT_SYSTEM", KATE_SYSTEM_PROMPT)
+                       if self.backend != "pmm" else None)
         self.history = []
         if self.system:
             self.history.append({"role": "system", "content": self.system})
@@ -99,6 +100,10 @@ class ChatSession:
             yield pending.strip()
 
     def generate(self, user_text):
+        if self.backend == "pmm":
+            from live.pmm import managed_reply
+
+            return managed_reply(user_text)
         if self.streaming:
             import threading
 
@@ -111,6 +116,8 @@ class ChatSession:
         return self._echo(user_text)
 
     def complete(self, user_text, reply, interrupted=False):
+        if self.backend == "pmm":
+            return
         self.history.extend((
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": "[response interrupted]" if interrupted else reply},

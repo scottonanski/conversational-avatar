@@ -440,8 +440,15 @@ class Coordinator:
             reply = self.chat.generate(text)
             metrics["llm_s"] = round(time.perf_counter() - started, 3)
             with self._lock:
+                if self.chat.backend == "pmm":
+                    LOG.info("turn %s PMM reply recorded in %.3fs", turn.id, metrics["llm_s"])
+                    self.transcript.append(("PMM recorded", reply))
+                    if turn.cancel.is_set() or self._stop.is_set():
+                        self.transcript.append(("sys", "PMM playback cancelled before it started."))
                 self._require_active(turn)
                 turn.reply = reply
+            if self.chat.backend == "pmm" and len(reply) > self.A.MAX_TTS_CHARACTERS:
+                raise RuntimeError(f"PMM reply exceeds the {self.A.MAX_TTS_CHARACTERS}-character speech limit")
             started = time.perf_counter()
             wav, via = self.A.synthesize(reply, Path(turn.files.name) / "speech.wav")
             metrics.update(tts_s=round(time.perf_counter() - started, 3), tts_via=via)
@@ -475,6 +482,9 @@ class Coordinator:
                     self.state = "listening"
                     self.transcript.append(("sys", "turn failed: %s" % exc))
                     LOG.exception("turn %s failed", turn.id)
+                elif self.chat.backend == "pmm":
+                    self.transcript.append(("sys", "cancelled PMM turn failed: %s" % exc))
+                    LOG.exception("cancelled PMM turn %s failed", turn.id)
         finally:
             with self._lock:
                 if self._turn is not turn:
@@ -621,6 +631,10 @@ class Coordinator:
                 self._reset_idle()
             if turn.player is not None:
                 self.chat.complete(turn.text, turn.reply, interrupted=True)
+            if self.chat.backend == "pmm" and turn.reply:
+                message = ("PMM playback interrupted." if self.state == "speaking"
+                           else "PMM playback cancelled before it started.")
+                self.transcript.append(("sys", message))
             self._turn = None
             if turn.wav is not None and not (self._turn_worker and self._turn_worker.is_alive()):
                 turn.files.cleanup()
@@ -670,7 +684,7 @@ class Coordinator:
                 return
             if turn.parts:
                 self._queue_speech_parts(turn)
-            else:
+            elif self.chat.backend != "pmm":
                 self.transcript.append(("her", turn.reply))
             self._last_idx = -1
             self.state = "speaking"
@@ -704,6 +718,8 @@ class Coordinator:
                     self.transcript.append(("sys", "audio output stalled during playback"))
                 elif turn.finished and turn.player.completed():
                     self.chat.complete(turn.text, turn.reply)
+                    if self.chat.backend == "pmm":
+                        self.transcript.append(("sys", "PMM playback completed."))
                     self.dropped += len(turn.frames) - 1 - self._last_idx
                     self._turn = None
                     turn.files.cleanup()
@@ -851,7 +867,7 @@ def main_ui():
                 super().keyPressEvent(e)
 
     win = MainWin()
-    win.setWindowTitle("Her — live (P=clean)")
+    win.setWindowTitle("Her — PMM live (P=clean)" if co.chat.backend == "pmm" else "Her — live (P=clean)")
     img = FaceLabel("warming up — loading model…", alignment=Qt.AlignmentFlag.AlignCenter)
     img.setObjectName("avatar-face")
     img.setMinimumSize(480, 480)
