@@ -11,6 +11,8 @@ import re
 import urllib.error
 import urllib.request
 
+from dotenv import dotenv_values
+
 from app.config import ROOT, settings
 
 
@@ -24,6 +26,7 @@ class ChatSession:
                        if self.backend != "pmm" else None)
         self.history = []
         self._ollama_target = None
+        self._cloud_model = os.getenv("AVATAR_OLLAMA_CLOUD_MODEL") if self.backend == "ollama" else None
         if self.system:
             self.history.append({"role": "system", "content": self.system})
 
@@ -64,25 +67,44 @@ class ChatSession:
 
     def _ollama(self, messages, *, warmup=False):
         config = settings()["ollama"]
-        base = os.getenv("AVATAR_OLLAMA_URL", config["url"]).rstrip("/")
-        model = os.getenv("AVATAR_OLLAMA_MODEL", config["model"])
-        self._ollama_target = (base, model)
-        body = json.dumps({
-            "model": model,
-            "messages": messages, "stream": not warmup, "think": False, "keep_alive": "10m",
-            "options": {"num_gpu": config["gpu_layers"], "num_ctx": config["context_size"],
-                        "num_thread": config["cpu_threads"], "num_predict": config["max_reply_tokens"],
-                        "temperature": config["temperature"]},
-        }).encode()
-        request = urllib.request.Request(base + "/api/chat", data=body,
-                                         headers={"Content-Type": "application/json"})
+        payload = {
+            "messages": messages, "stream": not warmup, "think": False,
+            "options": {"temperature": config["temperature"]},
+        }
+        headers = {"Content-Type": "application/json"}
+        if self._cloud_model:
+            key = (dotenv_values(ROOT / ".env", interpolate=False).get("OLLAMA_API_KEY") or "").strip()
+            if not key:
+                raise RuntimeError("Ollama Cloud needs OLLAMA_API_KEY in .env.")
+            base = "https://ollama.com"
+            payload["model"] = self._cloud_model
+        else:
+            base = os.getenv("AVATAR_OLLAMA_URL", config["url"]).rstrip("/")
+            model = os.getenv("AVATAR_OLLAMA_MODEL", config["model"])
+            self._ollama_target = (base, model)
+            payload.update(model=model, keep_alive="10m")
+            payload["options"].update(
+                num_gpu=config["gpu_layers"], num_ctx=config["context_size"],
+                num_thread=config["cpu_threads"], num_predict=config["max_reply_tokens"],
+            )
+        request = urllib.request.Request(
+            base + "/api/chat", data=json.dumps(payload).encode(), headers=headers,
+        )
+        if self._cloud_model:
+            request.add_unredirected_header("Authorization", "Bearer " + key)
         try:
             return urllib.request.urlopen(request, timeout=15)
         except urllib.error.HTTPError as exc:
+            if self._cloud_model and exc.code == 401:
+                raise RuntimeError("Ollama Cloud rejected the API key in .env.") from exc
+            if self._cloud_model and exc.code == 402:
+                raise RuntimeError("Ollama Cloud requires credits or a plan for this request. Relaunch normally for local chat.") from exc
             detail = exc.read(1000).decode(errors="replace")
             raise RuntimeError(f"Ollama HTTP {exc.code}. {detail}") from exc
 
     def warmup(self):
+        if self._cloud_model:
+            return
         with self._ollama([], warmup=True) as response:
             response.read()
 
@@ -98,7 +120,7 @@ class ChatSession:
                     yield part["message"]["content"]
                 if part.get("done"):
                     return
-            raise RuntimeError("local language model disconnected before finishing")
+            raise RuntimeError("Ollama disconnected before finishing")
 
     def sentences(self, user_text, cancel):
         pending = ""

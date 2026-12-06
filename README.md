@@ -24,6 +24,16 @@ Setup builds Kate's own Python environment, fetches and verifies the speech and 
 
 Speak when Kate shows **Listening**, or type a message and press Enter. Use **Stop** to interrupt a reply. To select a different local model, voice or portrait, edit [config/settings.toml](config/settings.toml) and restart Kate. See the [configuration guide](docs/configuration.md).
 
+## Run one session with Ollama Cloud
+
+Save your [Ollama API key](https://ollama.com/settings/keys) as `OLLAMA_API_KEY=your_key` in the Git-ignored `.env` next to the launcher. Pass the hosted model name from the cURL example on its Ollama model page.
+
+```bash
+./launch-avatar.sh --ollama-cloud gpt-oss:120b
+```
+
+This sends conversation text to Ollama Cloud for that session and uses your Ollama account's cloud allowance or credits. Run `./launch-avatar.sh` for the model in `config/settings.toml`.
+
 ## Talk to the Persistent Mind Model
 
 ```bash

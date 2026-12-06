@@ -4,6 +4,16 @@ set -e
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 venv_dir="$script_dir/.venv"
 
+if [[ "${1:-}" == "--ollama-cloud" ]]; then
+    if [[ -z "${2:-}" || "$2" == -* ]]; then
+        printf 'Usage: %s --ollama-cloud MODEL\n' "$0" >&2
+        exit 2
+    fi
+    export CHAT_BACKEND=ollama
+    export AVATAR_OLLAMA_CLOUD_MODEL="$2"
+    shift 2
+fi
+
 if [[ ! -r "$venv_dir/bin/activate" || ! -x "$venv_dir/bin/python" ]]; then
     printf 'Kate needs a Python environment at %s. Run ./setup.sh from %s.\n' "$venv_dir" "$script_dir" >&2
     exit 1

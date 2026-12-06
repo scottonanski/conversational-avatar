@@ -21,10 +21,11 @@ def checksum(contents):
 class Configuration(TestCase):
     def test_model_and_voice_can_change_in_settings(self):
         original = config.SETTINGS_PATH.read_text()
+        current = config.load_settings()
         with TemporaryDirectory() as directory:
             changed = Path(directory) / "settings.toml"
-            changed.write_text(original.replace("qwen2.5:1.5b", "phi4-mini:3.8b-q4_K_M")
-                               .replace("bf_lily", "af_heart"))
+            changed.write_text(original.replace(current["ollama"]["model"], "phi4-mini:3.8b-q4_K_M", 1)
+                               .replace(current["voice"]["voice"], "af_heart", 1))
             loaded = config.load_settings(changed)
             self.assertEqual(loaded["ollama"]["model"], "phi4-mini:3.8b-q4_K_M")
             self.assertEqual(loaded["voice"]["voice"], "af_heart")
