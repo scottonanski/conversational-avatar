@@ -49,11 +49,24 @@ class MotionTrack:
 
 class VisualEngine:
     def __init__(self, ckpt_dir=None):
-        import gc
         import torch
+        from fast_float.core.data_processor import DataProcessor
         from fast_float.core.inference_optimized import OptimizedInferenceAgent
         from fast_float.core.options import InferenceOptions
+        from app.animation.encoder_startup import verify_encoder_startup
         from app.animation.stateful_float import build_stateful
+
+        class StatefulInferenceAgent(OptimizedInferenceAgent):
+            def __init__(self, opt):
+                # Keep K.A.T.E.'s existing CPU checkpoint and decoder setup
+                # order while reusing Fast-FLOAT's inference and dispatch.
+                self.opt = opt
+                self.rank = opt.rank
+                self.optimization_mode = opt.optimization_mode
+                self.use_fp16 = getattr(opt, "use_fp16", False)
+                self.data_processor = DataProcessor(opt)
+                self.G = self.G_opt = build_stateful(opt, opt.ckpt_path)
+
         ckpt = Path(ckpt_dir or BASE / "models/float")
         opt, _ = InferenceOptions().initialize(argparse.ArgumentParser()).parse_known_args([])
         opt.rank, opt.ngpus = 0, 1
@@ -64,19 +77,12 @@ class VisualEngine:
         opt.video_encoder = None
         # Fast-FLOAT uses the torch hub cache for its face detector and landmarks.
         torch.hub.set_dir(str(ROOT / "models/face-alignment"))
-        agent = OptimizedInferenceAgent(opt)
-        st = build_stateful(opt, str(ckpt / "float.pth"))
-        agent.G = agent.G_opt = st
-        # Single residency: the stock model is now unreferenced dead weight.
-        # Collect it and return its blocks to the driver immediately.
-        vram_dual = self._poll_vram()
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        self.vram_dual_mb = vram_dual
-        self.vram_single_mb = self._poll_vram()
-        self.agent = agent
-        self.model = st
+        with verify_encoder_startup(opt) as verify:
+            self.agent = StatefulInferenceAgent(opt)
+            self.model = self.agent.G
+            verify(self.model)
+        print("[K.A.T.E.] StatefulFLOAT initialized.", flush=True)
+        self.vram_at_startup_mb = self._poll_vram()
         self.lock = threading.Lock()
         self.vram_peak = 0
         self.dropped = 0

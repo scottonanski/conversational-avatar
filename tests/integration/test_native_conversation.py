@@ -151,7 +151,7 @@ def main():
                 "transcribed": followup_turn.text,
                 "echo_cancel_capture_samples": co.audio.frames_captured - cursor,
                 "avatar_rss_mib": app.rss_mb(),
-                "gpu_mib_at_startup_model_overlap": co.vis.vram_dual_mb,
+                "gpu_mib_at_visual_startup": co.vis.vram_at_startup_mb,
                 "peak_gpu_mib_observed_during_render": co.vis.vram_peak,
                 "portaudio_underruns": co.audio.underruns,
                 "kokoro_processes_observed": len(kokoro_pids),
