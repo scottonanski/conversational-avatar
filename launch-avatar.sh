@@ -5,7 +5,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 venv_dir="$script_dir/.venv"
 
 if [[ ! -r "$venv_dir/bin/activate" || ! -x "$venv_dir/bin/python" ]]; then
-    printf 'Kate needs a Python environment at %s. See %s/README.md for setup.\n' "$venv_dir" "$script_dir" >&2
+    printf 'Kate needs a Python environment at %s. Run ./setup.sh from %s.\n' "$venv_dir" "$script_dir" >&2
     exit 1
 fi
 

@@ -76,10 +76,12 @@ def main():
             last_paint = now
         if co.state == "speaking" and candidate is not None:
             turn = co._turn
-            ink[turn.id].add(co._last_idx)
-            first_frame.setdefault(turn.id, now - turn.start)
             requests[turn.id] = turn.player.request
             kokoro_pids.add(co.audio._kokoro.process.pid)
+            frame, track, _ = candidate
+            if track is turn.motion_track or any(track is part[3] for part in turn.parts):
+                ink[turn.id].add(id(frame))
+                first_frame.setdefault(turn.id, now - turn.start)
 
     def submit(window, text):
         entry = window.findChild(QLineEdit)
@@ -97,8 +99,8 @@ def main():
             "sentences": len(turn.parts),
             "reply": turn.reply,
             "first_paint_s": round(first_frame[turn.id], 3),
-            "painted": len(ink[turn.id]),
-            "expected": len(turn.frames),
+            "painted": len(ink[turn.id].intersection(map(id, turn.frames))),
+            "expected": len({id(frame) for frame in turn.frames}),
             "pcm_samples": request.consumed,
             "largest_dac_gap_ms": round(max(gaps, default=0) * 1000, 1),
         }
