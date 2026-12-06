@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """test_audio_path.py — stream-based audio verification (no sd.rec/sd.play).
 
-1. synthesize Kokoro bf_emma -> verify_wav ok + non-silent stats
+1. synthesize Kokoro bf_lily -> verify_wav ok + non-silent stats
 2. open persistent output stream -> play tone -> assert callback-counted
    frames advance (real presentation timing, not process exit code)
 3. open persistent input stream -> record 1 s -> assert frames captured

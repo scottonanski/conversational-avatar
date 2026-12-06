@@ -354,7 +354,7 @@ class AudioSystem:
                 self._kokoro = None
 
     # ---- TTS / STT (unchanged engines, explicit errors, verified output) ----
-    def synthesize(self, text, out_path, voice="bf_emma", lang="en-gb"):
+    def synthesize(self, text, out_path, voice="bf_lily", lang="en-gb"):
         from live.kokoro import Kokoro
 
         t0 = time.perf_counter()
@@ -419,7 +419,7 @@ def transcribe(wav_path, model="tiny"):
     return _sys().transcribe(wav_path, model)
 
 
-def synthesize(text, out_path, voice="bf_emma", lang="en-gb"):
+def synthesize(text, out_path, voice="bf_lily", lang="en-gb"):
     return _sys().synthesize(text, out_path, voice, lang)
 
 

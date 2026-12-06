@@ -3,7 +3,7 @@
 
 Chat (local Ollama or diagnostic backends) + Visual (resident FLOAT Fast, persistent motion
 state across speaking/listening/thinking) + Audio (mic, faster-whisper,
-Kokoro bf_emma, clocked A/V playback). One continuous visual timeline.
+Kokoro bf_lily, clocked A/V playback). One continuous visual timeline.
 
 Usage:
   ff/bin/python live/app.py --selftest            # no models, exit 0/1
