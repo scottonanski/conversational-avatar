@@ -71,7 +71,7 @@ AVATAR_OLLAMA_MODEL=qwen3.5:4b ./facial-animation/launch-avatar.sh
 
 The Persistent Mind Model (PMM) generates replies and saves conversation turns in a local database so it can draw on earlier exchanges after a restart. In this experimental mode, Kate turns your speech into text, passes it to PMM, then speaks and animates the reply. [Persistent Mind Model repository](https://github.com/scottonanski/persistent-mind-model-v1.0)
 
-Set up the standalone PMM repository alongside the Kate repository, with PMM installed in its own `.venv`. With Ollama running and `granite4.2:8b` installed, start Kate in PMM mode from the repository root.
+Kate has her own copy of PMM in `float-eval/kate_pmm`, so the standalone PMM repository is not needed. With Ollama running and `granite4.2:8b` installed, start Kate in PMM mode from the repository root.
 
 ```bash
 ./facial-animation/launch-pmm.sh

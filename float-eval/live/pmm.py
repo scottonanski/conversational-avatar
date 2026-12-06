@@ -1,9 +1,14 @@
-"""Call PMM's existing one-shot CLI from the avatar's turn worker."""
+"""Run one turn of Kate's own PMM (float-eval/kate_pmm) from the avatar's turn worker.
+
+Kate's PMM is an independent copy of the PMM source inside K.A.T.E. (see kate_pmm/PROVENANCE.md).
+It runs in the avatar's own Python environment and never imports the standalone PMM checkout.
+"""
 import fcntl
 import json
 import logging
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -23,14 +28,10 @@ def ollama_target():
 
 
 def managed_reply(text):
-    sibling_checkout = Path(__file__).resolve().parents[3] / "persistent-mind-model-v1.0"
-    root = Path(os.getenv("PMM_ROOT") or sibling_checkout).expanduser().resolve()
-    python = Path(os.getenv("PMM_PYTHON") or root / ".venv/bin/python").expanduser()
-    if not (root / "pmm/runtime/oneshot_cli.py").is_file() or not os.access(python, os.X_OK):
-        raise RuntimeError(
-            f"PMM checkout or Python environment unavailable at {root}. "
-            "Set up the standalone PMM checkout before starting Kate."
-        )
+    root = Path(__file__).resolve().parents[1] / "kate_pmm"
+    if not (root / "pmm/runtime/oneshot_cli.py").is_file():
+        raise RuntimeError(f"Kate's PMM is missing at {root}.")
+    python = Path(sys.executable)
 
     state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
     ledger = Path(os.getenv("PMM_DB") or state / "kate-pmm/experiment.db").expanduser().resolve()
@@ -51,6 +52,7 @@ def managed_reply(text):
             process = subprocess.run(
                 command, cwd=root, input=text, capture_output=True, encoding="utf-8",
                 pass_fds=(lock.fileno(),), timeout=210,
+                env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
             )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("PMM turn timed out. Check the ledger before retrying.") from exc

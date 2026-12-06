@@ -17,22 +17,21 @@ runs the model-free smoke check. The desktop session logs to `/tmp/her.log`.
 
 ## Experimental PMM backend
 
-Set up the standalone `persistent-mind-model-v1.0` repository alongside Kate and install PMM in that checkout's `.venv`. Then run this command from the Kate repository root.
+Kate has her own copy of the PMM source in `float-eval/kate_pmm/`. It runs in the
+avatar's environment (`float-eval/ff`), which needs `networkx`, `rich` and
+`python-dotenv`. The standalone PMM repository is not needed and is never used.
+Run this command from the Kate repository root.
 
 ```bash
 ./facial-animation/launch-pmm.sh
 ```
 
-The adapter uses the standalone PMM checkout and its Python environment. The
-launcher defaults to `ollama:granite4.2:8b`, which requires a running Ollama
-instance with that model installed and a PMM checkout with `pmm-turn --spoken`
-support. PMM gives Kate the short conversational reply and processes its
-structured controls separately. Set `PMM_MODEL` to use a different PMM
-model. Models with the `openai:` or `opencode-go:` prefixes also require
-the `openai` Python package in the environment PMM runs in.
-
-For a checkout in another location, set `PMM_ROOT` to its path. Set
-`PMM_PYTHON` if that checkout uses a Python executable outside `.venv`.
+The launcher defaults to `ollama:granite4.2:8b`, which requires a running Ollama
+instance with that model installed. PMM gives Kate the short conversational
+reply and processes its structured controls separately. Set `PMM_MODEL` to use
+a different PMM model. Models with the `openai:` or `opencode-go:` prefixes also
+require the `openai` Python package in the avatar environment. Where Kate's PMM
+came from is recorded in `float-eval/kate_pmm/PROVENANCE.md`.
 
 The experimental ledger defaults to `$XDG_STATE_HOME/kate-pmm/experiment.db`
 (`~/.local/state/kate-pmm/experiment.db` when unset). To start fresh, set
