@@ -12,4 +12,9 @@ fi
 
 cd -- "$app_dir"
 source "$venv_dir/bin/activate"
+if [[ "$#" -eq 0 ]]; then
+    export CHAT_BACKEND="${CHAT_BACKEND:-ollama}"
+    export AVATAR_ECHO_CANCEL="${AVATAR_ECHO_CANCEL:-1}"
+fi
+
 exec "$venv_dir/bin/python" live/app.py "$@"

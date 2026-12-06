@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """live/app.py — minimal interactive conversational avatar.
 
-Chat (echo/openai_compat) + Visual (resident FLOAT Fast, persistent motion
+Chat (local Ollama or diagnostic backends) + Visual (resident FLOAT Fast, persistent motion
 state across speaking/listening/thinking) + Audio (mic, faster-whisper,
 Kokoro bf_emma, clocked A/V playback). One continuous visual timeline.
 
@@ -21,6 +21,7 @@ from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
+from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -95,6 +96,10 @@ class Turn:
     presented: bool = False
     motion_track: object = None
     idle_bridge_frame: object = None
+    parts: list = field(default_factory=list)
+    finished: bool = True
+    idle_prefetched: bool = False
+    queued_parts: int = 0
 
 
 class Coordinator:
@@ -122,6 +127,9 @@ class Coordinator:
         self.hands_free = hands_free
         self.voice_provisional = False
         self._capture_resume = 0.0
+        self._voice_interrupt = None
+        self._voice_pending = None
+        self._warm_worker = None
         self._sil_seq = []
         self._clock_start = time.monotonic()
         self._idle_slot = 0
@@ -134,9 +142,32 @@ class Coordinator:
 
     def ensure_audio(self, in_device=None, out_device=None):
         self.audio = self.A.get_shared()
+        route_error = None
+        if (os.getenv("AVATAR_ECHO_CANCEL") == "1"
+                and in_device is None and out_device is None and self.audio.echo_route is None):
+            from live.duplex import EchoRoute
+
+            route = EchoRoute()
+            try:
+                source, sink = route.open()
+                output_ok, output = self.audio.open_output(sink)
+                input_ok, capture = self.audio.open_input(source)
+                if not (output_ok and input_ok):
+                    raise RuntimeError(f"{output}; {capture}")
+                self.audio.echo_route = route
+            except Exception as exc:
+                self.audio.close()
+                route.close()
+                route_error = str(exc)
+            else:
+                self.audio_status = "USB/system mic with WebRTC echo cancellation"
+                LOG.info("audio devices: %s (%s; %s)", self.audio_status, output, capture)
+                return self.audio_status
         output_ok, output = self.audio.open_output(out_device)
         input_ok, capture = self.audio.open_input(in_device)
-        self.audio_status = "%s; %s" % (output, capture)
+        self.audio_status = f"{output}; {capture}"
+        if route_error:
+            self.transcript.append(("sys", "Spoken interruption unavailable. " + route_error))
         LOG.log(logging.INFO if output_ok and input_ok else logging.WARNING,
                 "audio devices: %s", self.audio_status)
         return self.audio_status
@@ -152,6 +183,10 @@ class Coordinator:
                 self.ensure_audio()
                 if self._stop.is_set():
                     return
+                if self.chat.streaming:
+                    self._warm_worker = threading.Thread(target=self._warm_conversation,
+                                                         name="avatar-warmup")
+                    self._warm_worker.start()
                 self.ensure_visual()
                 with self._lock:
                     if self._stop.is_set():
@@ -179,10 +214,40 @@ class Coordinator:
         self._voice_worker = threading.Thread(target=self._listen_for_voice, name="avatar-voice")
         self._voice_worker.start()
 
+    def _warm_conversation(self):
+        try:
+            self.chat.warmup()
+        except (OSError, RuntimeError) as exc:
+            LOG.warning("local LLM warm-up failed: %s", exc)
+        if not self._stop.is_set():
+            with TemporaryDirectory() as directory:
+                _, detail = self.A.synthesize("Hello there.", Path(directory) / "warmup.wav")
+                LOG.info("Kokoro warm-up: %s", detail)
+        if not self._stop.is_set():
+            try:
+                self.A.load_transcriber()
+            except Exception as exc:
+                LOG.warning("Faster Whisper warm-up failed: %s", exc)
+
+    def service_voice(self):
+        """Apply audio cancellation and turn admission on the GUI thread."""
+        with self._lock:
+            if self._voice_interrupt is not None:
+                turn = self._voice_interrupt
+                self._voice_interrupt = None
+                if self._turn is turn and self.state == "speaking":
+                    LOG.info("spoken interruption of turn %s", turn.id)
+                    self.cancel_turn()
+            if not self.hands_free:
+                self._voice_pending = None
+            if self._voice_pending is not None and self.submit_turn(capture=self._voice_pending):
+                LOG.info("automatic microphone utterance: %d samples", len(self._voice_pending))
+                self._voice_pending = None
+
     def _auto_capture_allowed(self):
         return (self.hands_free and self.state == "listening" and self.audio is not None
                 and time.monotonic() >= self._capture_resume
-                and not self.audio.output_blocks_capture())
+                and not self.audio.output_blocks_capture(guard=0 if self.audio.echo_route else .3))
 
     def _listen_for_voice(self):
         from live.voice import VoiceActivity
@@ -193,8 +258,15 @@ class Coordinator:
         try:
             while not self._stop.wait(0.025):
                 with self._lock:
-                    allowed = self._auto_capture_allowed()
                     audio = self.audio
+                    speaking = self._turn if self.state == "speaking" else None
+                    duplex = bool(self.hands_free and audio is not None and audio.echo_route
+                                  and getattr(audio._in_stream, "active", False)
+                                  and getattr(audio._out_stream, "active", False))
+                    allowed = self._auto_capture_allowed() or (duplex and speaking is not None)
+                    # Preserve the interrupting utterance through the output drain.
+                    if duplex and detector is not None and detector.provisional:
+                        allowed |= self.state == "listening"
                 if audio is None:
                     continue
                 if not allowed or blocked:
@@ -212,11 +284,17 @@ class Coordinator:
                     detector.reset()
                     self.voice_provisional = False
                     continue
+                was_provisional = detector.provisional
                 utterance = detector.feed(pcm) if len(pcm) else None
                 self.voice_provisional = detector.provisional
-                if utterance is not None:
-                    with self._lock:
-                        if self._auto_capture_allowed() and self.submit_turn(capture=utterance):
+                with self._lock:
+                    if (duplex and speaking is not None and not was_provisional
+                            and (detector.provisional or utterance is not None)):
+                        self._voice_interrupt = speaking
+                    if utterance is not None:
+                        if duplex and self.state in ("speaking", "listening"):
+                            self._voice_pending = utterance
+                        elif self._auto_capture_allowed() and self.submit_turn(capture=utterance):
                             LOG.info("automatic microphone utterance: %d samples", len(utterance))
         except Exception:
             LOG.exception("automatic microphone detection stopped")
@@ -259,7 +337,15 @@ class Coordinator:
             sf.write(wav, np.zeros(16000, np.float32), 16000)
             while not (stop.is_set() or self._stop.is_set()):
                 with self._lock:
-                    if self.state in ("listening", "thinking") and self._idle_next is None:
+                    turn = self._turn
+                    after_speech = (self.state == "speaking" and turn.finished and
+                                    turn.parts and not turn.idle_prefetched)
+                    if after_speech:
+                        cancel = self._idle_cancel = threading.Event()
+                        _, _, idle_frames, track = turn.parts[-1]
+                        carry = track.at(len(idle_frames) - 1)
+                        turn.idle_prefetched = True
+                    elif self.state in ("listening", "thinking") and self._idle_next is None:
                         cancel = self._idle_cancel = threading.Event()
                         if self._idle_track is not None:
                             carry = self._idle_track.at(len(self._sil_seq) - 1)
@@ -301,6 +387,7 @@ class Coordinator:
             if turn is None:
                 return False
             self._turn_worker = threading.Thread(target=self._prepare_turn, args=(turn, text, capture),
+                                                 kwargs={"incremental": True},
                                                  name="avatar-turn")
             self._turn_worker.start()
             return True
@@ -323,7 +410,7 @@ class Coordinator:
         if self._turn is not turn or turn.cancel.is_set() or self._stop.is_set():
             raise CancelledError()
 
-    def _prepare_turn(self, turn, text, capture=None):
+    def _prepare_turn(self, turn, text, capture=None, *, incremental=False):
         metrics = {"turn_id": turn.id}
         try:
             if text is None:
@@ -336,13 +423,19 @@ class Coordinator:
                         sf.write(mic, capture, self.audio.in_sr)
                     with self._lock:
                         self._require_active(turn)
+                    started = time.perf_counter()
                     text, via = self.A.transcribe(mic)
                     if not text:
                         raise RuntimeError("microphone: %s" % via)
+                    LOG.info("turn %s transcribed in %.3fs (%s)", turn.id,
+                             time.perf_counter() - started, via)
             with self._lock:
                 self._require_active(turn)
                 turn.text = text
                 self.transcript.append(("you", text))
+            if self.chat.streaming and incremental:
+                self._stream_reply(turn)
+                return metrics
             started = time.perf_counter()
             reply = self.chat.generate(text)
             metrics["llm_s"] = round(time.perf_counter() - started, 3)
@@ -360,19 +453,7 @@ class Coordinator:
                 raise RuntimeError("speech exceeds the %d-second playback limit" %
                                    self.A.MAX_SPEECH_SECONDS)
             expected = self.A.expected_video_frames(wav)
-            with self._lock:
-                self._require_active(turn)
-                if self._idle_cancel is not None:
-                    self._idle_cancel.set()
-                self._idle_next = None
-                # Allow the current idle interval to finish while speech renders.
-                # The bridge tail must be painted before its successor can play.
-                if self._idle_track is not None:
-                    turn.idle_bridge_frame = self._sil_seq[-1]
-                    carry = self._idle_track.at(len(self._sil_seq) - 1)
-                else:
-                    carry = self._painted_carry()
-                self.state = "rendering"
+            carry = self._start_speech_render(turn)
             frames, first, wall, track = self.vis.render_frames(
                 wav, limit=expected, cancel=turn.cancel, carry=carry, track_motion=True)
             if not frames or len(frames) != expected:
@@ -400,6 +481,132 @@ class Coordinator:
                     turn.files.cleanup()
         return metrics
 
+    def _start_speech_render(self, turn, speech_frames=None):
+        with self._lock:
+            self._require_active(turn)
+            if self._idle_cancel is not None:
+                self._idle_cancel.set()
+            self.state = "rendering"
+            if self._idle_track is not None:
+                if speech_frames is not None:
+                    # Reserve enough already-rendered motion to cover this FLOAT
+                    # request. Continue at the exact slot used as its motion carry.
+                    desired = max(1, int(25 * (.20 + speech_frames / 90)))
+                    remaining = max(0, self._idle_slot + len(self._sil_seq) - self._session_slot())
+                    if self._idle_next is not None and desired > remaining:
+                        frames, track = self._idle_next
+                        frames = frames[:desired - remaining]
+                        self._idle_next = (frames, track)
+                        turn.idle_bridge_frame = frames[-1]
+                        return track.at(len(frames) - 1)
+                    end = len(self._sil_seq) - max(0, remaining - desired)
+                    self._sil_seq = self._sil_seq[:end]
+                self._idle_next = None
+                turn.idle_bridge_frame = self._sil_seq[-1]
+                return self._idle_track.at(len(self._sil_seq) - 1)
+            self._idle_next = None
+            return self._painted_carry()
+
+    def _stream_reply(self, turn):
+        import numpy as np
+        import soundfile as sf
+
+        prepared = Queue()
+        started = time.perf_counter()
+        stop_producing = threading.Event()
+
+        def synthesize_sentences():
+            try:
+                for index, sentence in enumerate(self.chat.sentences(turn.text, stop_producing)):
+                    if turn.cancel.is_set() or stop_producing.is_set():
+                        break
+                    if not index:
+                        LOG.info("turn %s first sentence %.3fs after submitted text", turn.id,
+                                 time.perf_counter() - started)
+                    wav, detail = self.A.synthesize(sentence, Path(turn.files.name) / f"speech{index}.wav")
+                    if wav is None:
+                        raise RuntimeError(detail)
+                    LOG.info("turn %s sentence %d synthesized: %s", turn.id, index + 1, detail)
+                    prepared.put((sentence, wav))
+            except Exception as exc:
+                prepared.put(exc)
+            finally:
+                prepared.put(None)
+
+        with self._lock:
+            self._require_active(turn)
+            turn.finished = False
+        producer = threading.Thread(target=synthesize_sentences, name="avatar-synthesis")
+        producer.start()
+        try:
+            carry = None
+            total_samples = 0
+            while not turn.cancel.is_set():
+                try:
+                    part = prepared.get(timeout=.05)
+                except Empty:
+                    continue
+                if part is None:
+                    if not turn.parts:
+                        raise RuntimeError("local language model returned no spoken response")
+                    break
+                if isinstance(part, Exception):
+                    raise part
+                sentence, wav = part
+                pcm, sr = sf.read(wav, dtype="float32")
+                if sr != self.audio.out_sr or pcm.ndim != 1:
+                    raise RuntimeError("Kokoro produced unexpected PCM format")
+                # Each sentence starts on a 25 Hz slot of the shared audio clock.
+                pcm = np.pad(pcm, (0, -len(pcm) % (sr // 25)))
+                total_samples += len(pcm)
+                if total_samples > self.A.MAX_SPEECH_SECONDS * sr:
+                    raise RuntimeError("response exceeds the playback limit")
+                sf.write(wav, pcm, sr)
+                count = len(pcm) // (sr // 25)
+                if not turn.parts:
+                    carry = self._start_speech_render(turn, speech_frames=count)
+                frames, _, wall, track = self.vis.render_frames(
+                    wav, limit=count, cancel=turn.cancel, carry=carry, track_motion=True)
+                if len(frames) != count:
+                    raise RuntimeError(f"rendered {len(frames)} frames, expected {count}")
+                carry = track.at(count - 1)
+                with self._lock:
+                    self._require_active(turn)
+                    turn.parts.append((sentence, pcm, frames, track))
+                    if len(turn.parts) == 1:
+                        turn.wav = wav
+                        self.state = "ready"
+                LOG.info("turn %s sentence %d ready: %d frames, FLOAT %.3fs, turn %.3fs",
+                         turn.id, len(turn.parts), count, wall, time.perf_counter() - turn.start)
+        except CancelledError:
+            raise
+        except Exception as exc:
+            if not turn.parts:
+                raise
+            with self._lock:
+                self._require_active(turn)
+                self.transcript.append(("sys", "Reply ended early. " + str(exc)))
+        finally:
+            stop_producing.set()
+            producer.join()
+            with self._lock:
+                turn.finished = True
+
+    def _queue_speech_parts(self, turn):
+        while turn.queued_parts < len(turn.parts):
+            sentence, pcm, frames, _ = turn.parts[turn.queued_parts]
+            if turn.queued_parts and not self.audio.extend_output(turn.player.request, pcm):
+                return
+            turn.frames.extend(frames)
+            turn.queued_parts += 1
+            turn.reply = f"{turn.reply} {sentence}".strip()
+            if turn.queued_parts == 1:
+                self.transcript.append(("her", turn.reply))
+            elif self.transcript and self.transcript[-1][0] == "her":
+                self.transcript[-1] = ("her", turn.reply)
+            else:
+                self.transcript.append(("her", sentence))
+
     def cancel_turn(self):
         with self._lock:
             turn = self._turn
@@ -407,14 +614,15 @@ class Coordinator:
                 return
             turn.cancel.set()
             if turn.player is not None:
-                self._capture_resume = time.monotonic() + 0.3
+                if self.audio.echo_route is None:
+                    self._capture_resume = time.monotonic() + 0.3
                 turn.player.stop()
             if self.state in ("speaking", "rendering", "ready"):
                 self._reset_idle()
             if turn.player is not None:
                 self.chat.complete(turn.text, turn.reply, interrupted=True)
             self._turn = None
-            if turn.wav is not None:
+            if turn.wav is not None and not (self._turn_worker and self._turn_worker.is_alive()):
                 turn.files.cleanup()
             self._last_idx = -1
             self.state = "listening"
@@ -427,14 +635,17 @@ class Coordinator:
                 self._idle_cancel.set()
             self.state = "closing"
         deadline = time.monotonic() + timeout
-        for worker in (self._turn_worker, self._engine_worker, self._tele_worker, self._voice_worker):
+        workers = (self._turn_worker, self._engine_worker, self._tele_worker,
+                   self._voice_worker, self._warm_worker)
+        for worker in workers:
             if worker is not None and worker is not threading.current_thread():
                 worker.join(max(0, deadline - time.monotonic()))
         if any(w is not None and w is not threading.current_thread() and w.is_alive()
-               for w in (self._turn_worker, self._engine_worker, self._tele_worker, self._voice_worker)):
+               for w in workers):
             return False
         if self.audio is not None:
             self.audio.close()
+            self.audio.close_synthesis()
         self.vis = None
         return True
 
@@ -453,13 +664,14 @@ class Coordinator:
                 turn.player = self.A.Player(turn.wav, system=self.audio)
                 turn.player.start()
             except Exception as exc:
-                self._turn = None
-                turn.files.cleanup()
-                self.state = "listening"
+                self.cancel_turn()
                 self.transcript.append(("sys", "playback refused: %s" % exc))
                 LOG.exception("turn %s playback failed", turn.id)
                 return
-            self.transcript.append(("her", turn.reply))
+            if turn.parts:
+                self._queue_speech_parts(turn)
+            else:
+                self.transcript.append(("her", turn.reply))
             self._last_idx = -1
             self.state = "speaking"
 
@@ -481,6 +693,8 @@ class Coordinator:
         with self._lock:
             turn = self._turn
             if self.state == "speaking" and turn is not None:
+                if turn.parts:
+                    self._queue_speech_parts(turn)
                 stream = self.audio._out_stream
                 if stream is None or not stream.active:
                     self.cancel_turn()
@@ -488,12 +702,13 @@ class Coordinator:
                 elif time.perf_counter() - turn.player.t0 > turn.player.duration() + 5:
                     self.cancel_turn()
                     self.transcript.append(("sys", "audio output stalled during playback"))
-                elif turn.player.completed():
+                elif turn.finished and turn.player.completed():
                     self.chat.complete(turn.text, turn.reply)
                     self.dropped += len(turn.frames) - 1 - self._last_idx
                     self._turn = None
                     turn.files.cleanup()
-                    self._capture_resume = time.monotonic() + 0.3
+                    if self.audio.echo_route is None:
+                        self._capture_resume = time.monotonic() + 0.3
                     self.state = "listening"
                     self._last_idx = -1
                     return self._hold_painted(), "speaking-tail", 0.0
@@ -506,7 +721,13 @@ class Coordinator:
                         self.dropped += i - self._last_idx - 1
                     self._last_idx = i
                     frame = turn.frames[i]
-                    self._candidate = (frame, turn.motion_track, i)
+                    track, local = turn.motion_track, i
+                    for _, _, frames, part_track in turn.parts:
+                        if local < len(frames):
+                            track = part_track
+                            break
+                        local -= len(frames)
+                    self._candidate = (frame, track, local)
                     return frame, "speaking", position
             if self.state in ("listening", "thinking", "rendering", "ready"):
                 slot = self._session_slot()
@@ -590,7 +811,7 @@ def scripted_turn(text):
 def main_ui():
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QImage, QPixmap
-    from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
+    from PySide6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLabel, QLineEdit,
                                    QMainWindow, QPushButton, QTextEdit, QVBoxLayout, QWidget)
     import cv2
     from live.presentation import Profile
@@ -608,8 +829,9 @@ def main_ui():
             if co.state == "speaking" and self.candidate is not None:
                 profile.record("widget_paint", start)
                 turn = co._turn
-                if profile.enabled and self.candidate[1] is turn.motion_track:
-                    profile.paint(self.candidate[2], turn.player.pos())
+                if profile.enabled and (self.candidate[1] is turn.motion_track or
+                                        any(self.candidate[1] is part[3] for part in turn.parts)):
+                    profile.paint(co._last_idx, turn.player.pos())
 
     class MainWin(QMainWindow):
         def closeEvent(self, e):
@@ -647,26 +869,19 @@ def main_ui():
     row.addWidget(entry, stretch=3)
     row.addWidget(send)
     side.addLayout(row)
-    audrow = QHBoxLayout()
-    mic_sel = QComboBox()
-    spk_sel = QComboBox()
-    mic_sel.addItem("mic: default", -1)
-    spk_sel.addItem("speaker: default", -1)
-    audrow.addWidget(mic_sel, stretch=2)
-    audrow.addWidget(spk_sel, stretch=2)
-    side.addLayout(audrow)
+    audio_route = QLabel()
+    audio_route.setWordWrap(True)
+    side.addWidget(audio_route)
     testrow = QHBoxLayout()
     testmic = QPushButton("Test mic")
     testspk = QPushButton("Test speaker")
     testrow.addWidget(testmic)
     testrow.addWidget(testspk)
     side.addLayout(testrow)
-    hands_free = QCheckBox("Hands-free microphone (trial)")
+    hands_free = QCheckBox("Hands-free microphone")
     hands_free.setChecked(co.hands_free)
     hands_free.toggled.connect(lambda enabled: setattr(co, "hands_free", enabled))
     side.addWidget(hands_free)
-    mic = QPushButton("Diagnostic microphone (4 s)")
-    side.addWidget(mic)
     state = QLabel("state: starting…")
     tele = QLabel("telemetry…")
     tele.setWordWrap(True)
@@ -680,7 +895,6 @@ def main_ui():
     c.setLayout(lay)
     win.setCentralWidget(c)
     shown = ()
-    devices_refreshed = False
 
     def do_text():
         text = entry.text().strip()
@@ -689,26 +903,6 @@ def main_ui():
 
     send.clicked.connect(do_text)
     entry.returnPressed.connect(do_text)
-    mic.clicked.connect(lambda: co.submit_turn())
-
-    def refresh_devices():
-        try:
-            ins, outs = co.audio.devices() if co.audio else ([], [])
-        except Exception:
-            ins, outs = [], []
-        cur_m, cur_s = mic_sel.currentData(), spk_sel.currentData()
-        mic_sel.clear()
-        spk_sel.clear()
-        mic_sel.addItem("mic: default", -1)
-        spk_sel.addItem("speaker: default", -1)
-        for i, label in ins:
-            mic_sel.addItem(label, i)
-        for i, label in outs:
-            spk_sel.addItem(label, i)
-        for box, cur in ((mic_sel, cur_m), (spk_sel, cur_s)):
-            idx = box.findData(cur) if cur is not None else -1
-            box.setCurrentIndex(max(0, idx))
-        return ins, outs
 
     def on_test_mic():
         if co.audio is None:
@@ -749,16 +943,16 @@ def main_ui():
     last_frame = last_size = last_status = None
 
     def tick():
-        nonlocal shown, devices_refreshed, last_frame, last_size, last_status
-        if not devices_refreshed and co.audio_status != "closed":
-            refresh_devices()
-            devices_refreshed = True
+        nonlocal shown, last_frame, last_size, last_status
+        if co.audio_status != "closed" and audio_route.text() != co.audio_status:
+            audio_route.setText(co.audio_status)
         with co._lock:
             messages = tuple(co.transcript)
         if messages != shown:
             hist.setHtml("<br>".join(f"<b>{who}:</b> {escape(text)}" for who, text in messages))
             hist.verticalScrollBar().setValue(hist.verticalScrollBar().maximum())
             shown = messages
+        co.service_voice()
         co.start_playback(wait_for_paint=img.isVisible() and not win.isMinimized())
         frame, mode, _ = co.current_frame()
         if mode == "speaking":
@@ -789,12 +983,12 @@ def main_ui():
                     profile.submitted(co._last_idx, co._turn.player.pos())
                 co.mark_presented()
         availability = co.state == "listening"
-        label = "detecting speech" if availability and co.voice_provisional else mode
+        label = "hearing you" if co.voice_provisional else mode
         status = (availability, label, co._tele, co.dropped,
                   co.turn_latencies[-1] if co.turn_latencies else None)
         if status != last_status:
             last_status = status
-            for control in (send, mic, testspk):
+            for control in (send, testspk):
                 control.setEnabled(availability)
             state.setText("state: %s" % label)
             t = co._tele

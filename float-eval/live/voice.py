@@ -1,4 +1,4 @@
-"""Interim half-duplex utterance detection on the persistent capture stream."""
+"""Utterance detection on the persistent microphone capture stream."""
 from collections import deque
 
 import numpy as np

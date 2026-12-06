@@ -1,9 +1,8 @@
 """Audio — independently managed input/output streams, no sd.rec/sd.play.
 
 AudioSystem owns one persistent OutputStream (with a callback sample cursor) and one persistent InputStream (ring buffer for
-continuous capture + level metering). Kokoro TTS stays a subprocess call
-(measured ~2.2 s cold start), but every output is PCM-verified before it
-may reach the speaker, and every failure returns an explicit reason.
+continuous capture and level metering). Kokoro lives in a session-owned CPU
+server. Synthesized audio is verified before it may reach the speaker.
 """
 import collections
 import threading
@@ -14,11 +13,21 @@ from pathlib import Path
 import numpy as np
 
 SOULX = Path("/home/scott/Development/facial-animation-research/soulx-flashhead")
-AUDIOCPP = SOULX / "audiocpp_cli"
 KOKORO = SOULX / "models" / "Kokoro-82M-GGUF" / "Kokoro-82M-GGUF" / "kokoro-82m-q8_0.gguf"
 SR = 16000
 TTS_SR = 24000
 _stt = None
+_stt_lock = threading.Lock()
+
+
+def load_transcriber(model="tiny"):
+    global _stt
+    with _stt_lock:
+        if _stt is None:
+            from faster_whisper import WhisperModel
+
+            _stt = WhisperModel(model, device="cpu", compute_type="int8")
+        return _stt
 
 
 def verify_wav(path, min_seconds=0.2, min_peak=0.02):
@@ -74,8 +83,10 @@ class Playback:
     cancelled: bool = False
     dac_end: float | None = None
     dac_segments: list = field(default_factory=list)
+    pending: collections.deque = field(default_factory=collections.deque)
+    chunk_offset: int = 0
 
-    def position(self, stream_time, sample_rate):
+    def position(self, stream_time, sample_rate, *, hold_last_sample=False):
         from bisect import bisect_right
 
         segments = self.dac_segments
@@ -85,7 +96,8 @@ class Playback:
         if i < 0:
             return 0.0
         start, first, end = segments[i]
-        return min(end, first + (stream_time - start) * sample_rate) / sample_rate
+        limit = end - .001 if hold_last_sample else end
+        return min(limit, first + (stream_time - start) * sample_rate) / sample_rate
 
     @property
     def completed(self):
@@ -99,7 +111,10 @@ class AudioSystem:
         self.out_sr = out_sr
         self.in_sr = in_sr
         self._out_lock = threading.Lock()
-        self._output = None  # (Playback, PCM)
+        self._output = None
+        self._kokoro = None
+        self._tts_lock = threading.Lock()
+        self.echo_route = None
         self._last_output = None
         self._out_stream = None
         self._out_device = None
@@ -158,19 +173,28 @@ class AudioSystem:
         try:
             if self._output is None:
                 return 0
-            request, pcm = self._output
+            request = self._output
             if underflow:
                 self.underruns += 1
-            end = min(request.consumed + len(out), request.total)
-            got = end - request.consumed
-            out[:got] = pcm[request.consumed:end]
+            first = request.consumed
+            got = 0
+            while request.pending and got < len(out):
+                pcm = request.pending[0]
+                offset = request.chunk_offset
+                count = min(len(out) - got, len(pcm) - offset)
+                out[got:got + count] = pcm[offset:offset + count]
+                got += count
+                request.chunk_offset += count
+                if request.chunk_offset == len(pcm):
+                    request.pending.popleft()
+                    request.chunk_offset = 0
             self.frames_played += got
             if dac_time is not None and dac_time > 0:
-                request.dac_segments.append((dac_time, request.consumed, end))
+                request.dac_segments.append((dac_time, first, first + got))
                 request.dac_end = dac_time + got / self.out_sr
-            if end == request.total:
+            request.consumed += got
+            if request.consumed == request.total:
                 self._output = None
-            request.consumed = end
             return got
         finally:
             self._out_lock.release()
@@ -192,12 +216,25 @@ class AudioSystem:
             a = resample_poly(a, self.out_sr // g, sr // g).astype(np.float32)
         a = a.copy()
         request = Playback(len(a))
+        request.pending.append(a)
         with self._out_lock:
             if self._output is not None:
                 raise RuntimeError("output is already playing")
             self._last_output = request
-            self._output = request, a
+            self._output = request
         return request
+
+    def extend_output(self, request, pcm):
+        """Queue another prepared 24 kHz segment on the same DAC clock."""
+        with self._out_lock:
+            if request.cancelled or self._last_output is not request:
+                return False
+            if request.total + len(pcm) > MAX_SPEECH_SECONDS * self.out_sr:
+                raise ValueError("response exceeds the playback limit")
+            request.pending.append(pcm)
+            request.total += len(pcm)
+            self._output = request
+            return True
 
     def output_blocks_capture(self, guard=0.3):
         request = self._last_output
@@ -214,9 +251,10 @@ class AudioSystem:
 
     def stop_output(self):
         with self._out_lock:
-            if self._output is not None:
-                self._output[0].cancelled = True
-                self._output = None
+            if self._last_output is not None:
+                self._last_output.cancelled = True
+                self._last_output.pending.clear()
+            self._output = None
 
     def close_output(self):
         self.stop_output()
@@ -304,38 +342,40 @@ class AudioSystem:
     def close(self):
         self.close_output()
         self.close_input()
+        if self.echo_route is not None:
+            self.echo_route.close()
+            self.echo_route = None
+
+    def close_synthesis(self):
+        with self._tts_lock:
+            if self._kokoro is not None:
+                self._kokoro.close()
+                self._kokoro = None
 
     # ---- TTS / STT (unchanged engines, explicit errors, verified output) ----
     def synthesize(self, text, out_path, voice="bf_emma", lang="en-gb"):
-        import subprocess
+        from live.kokoro import Kokoro
+
         t0 = time.perf_counter()
         if not (text or "").strip():
             return None, "tts refused: empty text"
         try:
-            r = subprocess.run([str(AUDIOCPP), "--task", "tts", "--family", "kokoro_tts",
-                                "--model", str(KOKORO), "--backend", "cpu", "--mode", "offline",
-                                "--text", text[:600], "--voice-id", voice, "--language", lang,
-                                "--out", str(out_path)],
-                               capture_output=True, text=True, timeout=120)
-        except Exception as e:
-            return None, "tts error: %s" % e
-        if r.returncode != 0 or not Path(out_path).exists():
-            return None, "tts failed rc=%d: %s" % (r.returncode, (r.stderr or "")[-300:])
+            with self._tts_lock:
+                if self._kokoro is None or self._kokoro.process.poll() is not None:
+                    if self._kokoro is not None:
+                        self._kokoro.close()
+                    self._kokoro = Kokoro(SOULX, KOKORO)
+                self._kokoro.speak(text[:600], Path(out_path), voice, lang)
+        except (OSError, RuntimeError) as e:
+            return None, f"tts error: {e}"
         ok, detail, stats = verify_wav(out_path)
         if not ok:
             return None, "tts produced bad audio (%s) %s" % (detail, stats)
         return out_path, "kokoro/%s %.2fs %s" % (voice, time.perf_counter() - t0, stats)
 
     def transcribe(self, wav_path, model="tiny"):
-        global _stt
         try:
-            from faster_whisper import WhisperModel
-        except Exception as e:
-            return None, "stt unavailable: %s" % e
-        try:
-            if _stt is None:
-                _stt = WhisperModel(model, device="cpu", compute_type="int8")
-            segs, _ = _stt.transcribe(str(wav_path), beam_size=1)
+            segs, _ = load_transcriber(model).transcribe(str(wav_path), beam_size=1)
             return " ".join(s.text for s in segs).strip(), "faster-whisper/%s" % model
         except Exception as e:
             return None, "stt failed: %s" % e
@@ -348,7 +388,11 @@ _shared = None
 def get_shared():
     global _shared
     if _shared is None:
+        import atexit
+
         _shared = AudioSystem()
+        atexit.register(_shared.close_synthesis)
+        atexit.register(_shared.close)
     return _shared
 
 
@@ -420,7 +464,7 @@ class Player:
             now = stream.time
         if request.dac_segments and now < request.dac_segments[0][0]:
             return None
-        return request.position(now, self.sys.out_sr)
+        return request.position(now, self.sys.out_sr, hold_last_sample=True)
 
     def completed(self):
         request = self.request
@@ -431,7 +475,7 @@ class Player:
         return self.sys._out_stream.time >= request.dac_end
 
     def duration(self):
-        return len(self.data) / float(self.sr_in)
+        return self.request.total / self.sys.out_sr if self.request else len(self.data) / self.sr_in
 
     def stop(self):
         self.sys.stop_output()

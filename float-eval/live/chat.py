@@ -1,11 +1,13 @@
 """Chat — interchangeable LLM backend with ordinary session history.
 
-Backends: echo (offline default) | openai_compat (any OpenAI-compatible
+Backends: ollama (local streaming) | echo (diagnostic) | openai_compat (any OpenAI-compatible
 /chat/completions endpoint via stdlib urllib; CHAT_BACKEND=openai_compat
 plus LLM_BASE_URL / LLM_API_KEY / LLM_MODEL).
 """
 import json
 import os
+import re
+import urllib.error
 import urllib.request
 
 
@@ -13,7 +15,8 @@ class ChatSession:
     def __init__(self, backend=None, system=None):
         self.backend = backend or os.environ.get("CHAT_BACKEND", "echo")
         self.system = system or os.environ.get(
-            "CHAT_SYSTEM", "You are a friendly face-to-face companion. Keep replies to one or two short sentences.")
+            "CHAT_SYSTEM", "You are a friendly face-to-face companion. Reply naturally in one or two "
+            "short sentences. Use at most twelve words per sentence and avoid formatting.")
         self.history = []
         if self.system:
             self.history.append({"role": "system", "content": self.system})
@@ -26,7 +29,71 @@ class ChatSession:
         self.complete(user_text, reply)
         return reply
 
+    @property
+    def streaming(self):
+        return self.backend == "ollama"
+
+    def _messages(self, user_text):
+        offset = int(bool(self.system))
+        return self.history[:offset] + self.history[offset:][-12:] + [
+            {"role": "user", "content": user_text},
+        ]
+
+    def _ollama(self, messages, *, warmup=False):
+        base = os.getenv("AVATAR_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        body = json.dumps({
+            "model": os.getenv("AVATAR_OLLAMA_MODEL", "qwen2.5:1.5b"),
+            "messages": messages, "stream": not warmup, "keep_alive": "10m",
+            "options": {"num_gpu": 0, "num_ctx": 1024, "num_thread": 4,
+                        "num_predict": 96, "temperature": .5},
+        }).encode()
+        request = urllib.request.Request(base + "/api/chat", data=body,
+                                         headers={"Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(request, timeout=15)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(1000).decode(errors="replace")
+            raise RuntimeError(f"Ollama HTTP {exc.code}. {detail}") from exc
+
+    def warmup(self):
+        with self._ollama([], warmup=True) as response:
+            response.read()
+
+    def stream_text(self, user_text, cancel):
+        with self._ollama(self._messages(user_text)) as response:
+            for line in response:
+                if cancel.is_set():
+                    return
+                part = json.loads(line)
+                if "error" in part:
+                    raise RuntimeError(part["error"])
+                if part.get("message", {}).get("content"):
+                    yield part["message"]["content"]
+                if part.get("done"):
+                    return
+            raise RuntimeError("local language model disconnected before finishing")
+
+    def sentences(self, user_text, cancel):
+        pending = ""
+        for delta in self.stream_text(user_text, cancel):
+            pending += delta
+            # Synthesize at punctuation. Keep short acknowledgements attached
+            # to the phrase that follows, and leave numbers such as 2.5 intact.
+            for boundary in re.finditer(r'[.!?]["”]?(?=\s)', pending):
+                if len(pending[:boundary.end()].split()) >= 5:
+                    break
+            else:
+                continue
+            yield pending[:boundary.end()].strip()
+            pending = pending[boundary.end():].lstrip()
+        if pending.strip() and not cancel.is_set():
+            yield pending.strip()
+
     def generate(self, user_text):
+        if self.streaming:
+            import threading
+
+            return "".join(self.stream_text(user_text, threading.Event())).strip()
         if self.backend == "openai_compat":
             offset = int(bool(self.system))
             messages = self.history[:offset] + self.history[offset:][-18:]
