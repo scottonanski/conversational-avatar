@@ -89,7 +89,6 @@ def main():
     co = Coordinator()
     co.ensure_visual()
     import threading
-    import live.app as _A
     stop = threading.Event()
     t = threading.Thread(target=co.listen_loop, args=(stop,), daemon=True)
     co.state = "listening"
@@ -98,11 +97,13 @@ def main():
     t0 = time.perf_counter()
     got = None
     while time.perf_counter() - t0 < 60:
-        if co._last_sil is not None:
-            got = co._last_sil
+        got, _, _ = co.current_frame()
+        if got is not None:
             break
         time.sleep(0.5)
     stop.set()
+    t.join(10)
+    assert not t.is_alive(), "stage C: listening worker failed to stop"
     assert got is not None, "stage C: no live frame generated in 60s"
     present(img, got)
     m = shown_pixels(img).mean()

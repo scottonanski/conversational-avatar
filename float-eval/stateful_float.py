@@ -38,6 +38,7 @@ from fast_float.utils.timing import timed
 class StatefulFLOAT(FLOAT):
     _carry_state = None
     _last_tails = None
+    _motion_chunks = None
 
     @torch.no_grad()
     def sample(self, data, a_cfg_scale=1.0, r_cfg_scale=1.0, e_cfg_scale=1.0,
@@ -236,6 +237,13 @@ class StatefulFLOAT(FLOAT):
             # EMITTED frames so motion and audio history stay aligned even
             # when the final chunk is trimmed.
             wa_chunk = wa_t[:, :samples_len]
+            if self._motion_chunks is not None:
+                self._motion_chunks.append((
+                    decoded_length - samples_len,
+                    self.num_prev_frames,
+                    torch.cat([hist_x, sample_t_trim.detach()], dim=1).cpu(),
+                    torch.cat([hist_wa, wa_chunk.detach()], dim=1).cpu(),
+                ))
             hist_x = torch.cat([hist_x, sample_t_trim.detach()], dim=1)[:, -self.num_prev_frames:]
             hist_wa = torch.cat([hist_wa, wa_chunk.detach()], dim=1)[:, -self.num_prev_frames:]
             prev_seam_tail = hist_x[:, -2:].clone()

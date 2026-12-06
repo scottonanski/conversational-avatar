@@ -93,11 +93,12 @@ class Turn:
     frames: list = field(default_factory=list)
     player: object = None
     presented: bool = False
-    motion_tails: object = None
+    motion_track: object = None
+    idle_bridge_frame: object = None
 
 
 class Coordinator:
-    def __init__(self, runs_dir=None):
+    def __init__(self, runs_dir=None, hands_free=True):
         from live import audio as A
         self.A = A
         self.chat = ChatSession()
@@ -117,9 +118,17 @@ class Coordinator:
         self._turn_worker = None
         self._engine_worker = None
         self._tele_worker = None
-        self._last_sil = None
+        self._voice_worker = None
+        self.hands_free = hands_free
+        self.voice_provisional = False
+        self._capture_resume = 0.0
         self._sil_seq = []
-        self._sil_t0 = 0
+        self._clock_start = time.monotonic()
+        self._idle_slot = 0
+        self._idle_track = None
+        self._idle_next = None
+        self._candidate = None
+        self._painted = None
         self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
         self._last_idx = -1
 
@@ -167,6 +176,79 @@ class Coordinator:
         self._tele_worker = threading.Thread(target=sample, name="avatar-telemetry")
         self._engine_worker.start()
         self._tele_worker.start()
+        self._voice_worker = threading.Thread(target=self._listen_for_voice, name="avatar-voice")
+        self._voice_worker.start()
+
+    def _auto_capture_allowed(self):
+        return (self.hands_free and self.state == "listening" and self.audio is not None
+                and time.monotonic() >= self._capture_resume
+                and not self.audio.output_blocks_capture())
+
+    def _listen_for_voice(self):
+        from live.voice import VoiceActivity
+
+        detector = None
+        cursor = 0
+        blocked = True
+        try:
+            while not self._stop.wait(0.025):
+                with self._lock:
+                    allowed = self._auto_capture_allowed()
+                    audio = self.audio
+                if audio is None:
+                    continue
+                if not allowed or blocked:
+                    cursor = audio.frames_captured
+                    if not blocked and detector is not None:
+                        detector.reset()
+                    self.voice_provisional = False
+                    blocked = not allowed
+                    continue
+                if detector is None:
+                    detector = VoiceActivity()
+                    cursor = audio.frames_captured
+                cursor, pcm, overrun = audio.capture_since(cursor)
+                if overrun:
+                    detector.reset()
+                    self.voice_provisional = False
+                    continue
+                utterance = detector.feed(pcm) if len(pcm) else None
+                self.voice_provisional = detector.provisional
+                if utterance is not None:
+                    with self._lock:
+                        if self._auto_capture_allowed() and self.submit_turn(capture=utterance):
+                            LOG.info("automatic microphone utterance: %d samples", len(utterance))
+        except Exception:
+            LOG.exception("automatic microphone detection stopped")
+            with self._lock:
+                self.hands_free = False
+                self.voice_provisional = False
+                self.transcript.append(("sys", "Automatic speech detection failed."))
+
+    def _session_slot(self):
+        return int((time.monotonic() - self._clock_start) * 25)
+
+    def _painted_carry(self):
+        if self._painted is None:
+            return None
+        _, track, index = self._painted
+        return track.at(index) if track is not None else None
+
+    def mark_painted(self, candidate):
+        with self._lock:
+            if candidate is not None:
+                self._painted = candidate
+
+    def _reset_idle(self):
+        if self._idle_cancel is not None:
+            self._idle_cancel.set()
+        self._sil_seq = []
+        self._idle_track = None
+        self._idle_next = None
+
+    def _hold_painted(self):
+        self._candidate = self._painted
+        return self._painted[0] if self._painted is not None else None
 
     def listen_loop(self, stop):
         import soundfile as sf
@@ -177,33 +259,33 @@ class Coordinator:
             sf.write(wav, np.zeros(16000, np.float32), 16000)
             while not (stop.is_set() or self._stop.is_set()):
                 with self._lock:
-                    if self.state in ("listening", "thinking"):
+                    if self.state in ("listening", "thinking") and self._idle_next is None:
                         cancel = self._idle_cancel = threading.Event()
+                        if self._idle_track is not None:
+                            carry = self._idle_track.at(len(self._sil_seq) - 1)
+                        else:
+                            carry = self._painted_carry()
                     else:
                         cancel = None
                 if cancel is None:
-                    stop.wait(0.05)
+                    stop.wait(0.01)
                     continue
-                started = time.perf_counter()
                 try:
-                    frames, _, _, tails = self.vis.render_frames(wav, limit=25, cancel=cancel)
+                    frames, _, _, track = self.vis.render_frames(
+                        wav, limit=25, cancel=cancel, carry=carry, track_motion=True)
                     if len(frames) != 25:
                         raise RuntimeError("listening render returned %d frames" % len(frames))
                     with self._lock:
                         if not cancel.is_set() and not stop.is_set():
-                            self.vis.carry = tails
-                            self._sil_seq = frames
-                            self._last_sil = frames[-1]
-                            self._sil_t0 = time.perf_counter()
-                            self._last_idx = -1
+                            self._idle_next = (frames, track)
                 except CancelledError:
                     pass
                 except Exception:
                     LOG.exception("listening render failed")
+                    stop.wait(0.25)
                 finally:
                     with self._lock:
                         self._idle_cancel = None
-                stop.wait(max(0, 1 - (time.perf_counter() - started)))
 
     def _begin_turn(self):
         if (self._stop.is_set() or self.state != "listening" or self._turn is not None
@@ -213,12 +295,12 @@ class Coordinator:
         self.state = "thinking"
         return self._turn
 
-    def submit_turn(self, text=None):
+    def submit_turn(self, text=None, *, capture=None):
         with self._lock:
             turn = self._begin_turn()
             if turn is None:
                 return False
-            self._turn_worker = threading.Thread(target=self._prepare_turn, args=(turn, text),
+            self._turn_worker = threading.Thread(target=self._prepare_turn, args=(turn, text, capture),
                                                  name="avatar-turn")
             self._turn_worker.start()
             return True
@@ -241,13 +323,17 @@ class Coordinator:
         if self._turn is not turn or turn.cancel.is_set() or self._stop.is_set():
             raise CancelledError()
 
-    def _prepare_turn(self, turn, text):
+    def _prepare_turn(self, turn, text, capture=None):
         metrics = {"turn_id": turn.id}
         try:
             if text is None:
                 with TemporaryDirectory() as directory:
                     mic = Path(directory) / "mic.wav"
-                    self.A.record_seconds(mic, 4.0)
+                    if capture is None:
+                        self.A.record_seconds(mic, 4.0)
+                    else:
+                        import soundfile as sf
+                        sf.write(mic, capture, self.audio.in_sr)
                     with self._lock:
                         self._require_active(turn)
                     text, via = self.A.transcribe(mic)
@@ -278,14 +364,22 @@ class Coordinator:
                 self._require_active(turn)
                 if self._idle_cancel is not None:
                     self._idle_cancel.set()
+                self._idle_next = None
+                # Allow the current idle interval to finish while speech renders.
+                # The bridge tail must be painted before its successor can play.
+                if self._idle_track is not None:
+                    turn.idle_bridge_frame = self._sil_seq[-1]
+                    carry = self._idle_track.at(len(self._sil_seq) - 1)
+                else:
+                    carry = self._painted_carry()
                 self.state = "rendering"
-            frames, first, wall, tails = self.vis.render_frames(
-                wav, limit=expected, cancel=turn.cancel)
+            frames, first, wall, track = self.vis.render_frames(
+                wav, limit=expected, cancel=turn.cancel, carry=carry, track_motion=True)
             if not frames or len(frames) != expected:
                 raise RuntimeError("rendered %d frames, expected %d" % (len(frames), expected))
             with self._lock:
                 self._require_active(turn)
-                turn.wav, turn.frames, turn.motion_tails = wav, frames, tails
+                turn.wav, turn.frames, turn.motion_track = wav, frames, track
                 self.state = "ready"
             metrics.update(render_ttff_s=round(first, 3), render_wall_s=round(wall, 3),
                            frames=len(frames), turn_s=round(time.perf_counter() - turn.start, 3))
@@ -313,7 +407,11 @@ class Coordinator:
                 return
             turn.cancel.set()
             if turn.player is not None:
+                self._capture_resume = time.monotonic() + 0.3
                 turn.player.stop()
+            if self.state in ("speaking", "rendering", "ready"):
+                self._reset_idle()
+            if turn.player is not None:
                 self.chat.complete(turn.text, turn.reply, interrupted=True)
             self._turn = None
             if turn.wav is not None:
@@ -329,22 +427,26 @@ class Coordinator:
                 self._idle_cancel.set()
             self.state = "closing"
         deadline = time.monotonic() + timeout
-        for worker in (self._turn_worker, self._engine_worker, self._tele_worker):
+        for worker in (self._turn_worker, self._engine_worker, self._tele_worker, self._voice_worker):
             if worker is not None and worker is not threading.current_thread():
                 worker.join(max(0, deadline - time.monotonic()))
         if any(w is not None and w is not threading.current_thread() and w.is_alive()
-               for w in (self._turn_worker, self._engine_worker, self._tele_worker)):
+               for w in (self._turn_worker, self._engine_worker, self._tele_worker, self._voice_worker)):
             return False
         if self.audio is not None:
             self.audio.close()
         self.vis = None
         return True
 
-    def start_playback(self):
+    def start_playback(self, *, wait_for_paint=False):
         with self._lock:
             if self.state != "ready" or self._turn is None:
                 return
             turn = self._turn
+            if (wait_for_paint and turn.idle_bridge_frame is not None
+                    and (self._painted is None or self._painted[0] is not turn.idle_bridge_frame)):
+                return
+            self._reset_idle()
             try:
                 if self.audio is None:
                     raise RuntimeError("audio output unavailable")
@@ -369,6 +471,11 @@ class Coordinator:
                 elapsed = round(time.perf_counter() - turn.start, 3)
                 self.turn_latencies.append(elapsed)
                 LOG.info("turn %s first speaking pixmap submitted after %.3fs", turn.id, elapsed)
+                anchor = turn.player.dac_start_monotonic
+                if anchor is not None:
+                    LOG.info("turn %s first DAC sample at session %.6fs, clock read ±%.3fms",
+                             turn.id, anchor - self._clock_start,
+                             turn.player.clock_read_uncertainty * 1000)
 
     def current_frame(self):
         with self._lock:
@@ -383,24 +490,40 @@ class Coordinator:
                     self.transcript.append(("sys", "audio output stalled during playback"))
                 elif turn.player.completed():
                     self.chat.complete(turn.text, turn.reply)
-                    self.vis.carry = turn.motion_tails
+                    self.dropped += len(turn.frames) - 1 - self._last_idx
                     self._turn = None
                     turn.files.cleanup()
+                    self._capture_resume = time.monotonic() + 0.3
                     self.state = "listening"
                     self._last_idx = -1
-                    self._sil_seq = [turn.frames[-1]]
-                    self._sil_t0 = time.perf_counter()
-                    return turn.frames[-1], "speaking-tail", 0.0
+                    return self._hold_painted(), "speaking-tail", 0.0
                 else:
-                    i = min(int(turn.player.pos() * 25), len(turn.frames) - 1)
-                    if self._last_idx >= 0 and i > self._last_idx + 1:
+                    position = turn.player.pos()
+                    if position is None:
+                        return self._hold_painted(), "starting speech", 0.0
+                    i = min(int(position * 25), len(turn.frames) - 1)
+                    if i > self._last_idx + 1:
                         self.dropped += i - self._last_idx - 1
                     self._last_idx = i
-                    return turn.frames[i], "speaking", 0.0
-            if not self._sil_seq:
-                return None, self.state, 0.0
-            i = min(int((time.perf_counter() - self._sil_t0) * 25), len(self._sil_seq) - 1)
-            return self._sil_seq[i], self.state, 0.0
+                    frame = turn.frames[i]
+                    self._candidate = (frame, turn.motion_track, i)
+                    return frame, "speaking", position
+            if self.state in ("listening", "thinking", "rendering", "ready"):
+                slot = self._session_slot()
+                boundary = self._idle_slot + len(self._sil_seq)
+                if self._idle_next is not None and (not self._sil_seq or slot >= boundary):
+                    starting = not self._sil_seq
+                    self._sil_seq, self._idle_track = self._idle_next
+                    self._idle_next = None
+                    # Keep contiguous batches on their existing slot grid. After a
+                    # genuine gap, start from the next available presentation slot.
+                    self._idle_slot = slot if starting or slot > boundary else boundary
+                if self._sil_seq:
+                    i = min(slot - self._idle_slot, len(self._sil_seq) - 1)
+                    frame = self._sil_seq[i]
+                    self._candidate = (frame, self._idle_track, i)
+                    return frame, self.state, 0.0
+            return self._hold_painted(), self.state, 0.0
 
 
 def selftest():
@@ -467,12 +590,26 @@ def scripted_turn(text):
 def main_ui():
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QImage, QPixmap
-    from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit,
+    from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
                                    QMainWindow, QPushButton, QTextEdit, QVBoxLayout, QWidget)
     import cv2
+    from live.presentation import Profile
     app = QApplication(sys.argv)
     co = Coordinator()
     refs = {}
+    co.presentation_profile = profile = Profile()
+
+    class FaceLabel(QLabel):
+        candidate = None
+        def paintEvent(self, event):
+            start = profile.now()
+            super().paintEvent(event)
+            co.mark_painted(self.candidate)
+            if co.state == "speaking" and self.candidate is not None:
+                profile.record("widget_paint", start)
+                turn = co._turn
+                if profile.enabled and self.candidate[1] is turn.motion_track:
+                    profile.paint(self.candidate[2], turn.player.pos())
 
     class MainWin(QMainWindow):
         def closeEvent(self, e):
@@ -493,7 +630,7 @@ def main_ui():
 
     win = MainWin()
     win.setWindowTitle("Her — live (P=clean)")
-    img = QLabel("warming up — loading model…", alignment=Qt.AlignmentFlag.AlignCenter)
+    img = FaceLabel("warming up — loading model…", alignment=Qt.AlignmentFlag.AlignCenter)
     img.setObjectName("avatar-face")
     img.setMinimumSize(480, 480)
     img.setStyleSheet("background:black;color:#888;font-size:18px;")
@@ -524,7 +661,11 @@ def main_ui():
     testrow.addWidget(testmic)
     testrow.addWidget(testspk)
     side.addLayout(testrow)
-    mic = QPushButton("🎤 Mic 4s")
+    hands_free = QCheckBox("Hands-free microphone (trial)")
+    hands_free.setChecked(co.hands_free)
+    hands_free.toggled.connect(lambda enabled: setattr(co, "hands_free", enabled))
+    side.addWidget(hands_free)
+    mic = QPushButton("Diagnostic microphone (4 s)")
     side.addWidget(mic)
     state = QLabel("state: starting…")
     tele = QLabel("telemetry…")
@@ -586,10 +727,11 @@ def main_ui():
         sr = co.audio.out_sr
         t = np.arange(int(sr * 0.5)) / sr
         tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
-        if co.state != "listening":
-            return
         try:
-            playback = co.audio.play_array(tone, sr)
+            with co._lock:
+                if co.state != "listening":
+                    return
+                playback = co.audio.play_array(tone, sr)
         except RuntimeError as exc:
             co.transcript.append(("sys", "speaker test: %s" % exc))
             return
@@ -602,10 +744,12 @@ def main_ui():
     testspk.clicked.connect(on_test_speaker)
 
     timer = QTimer(win)
-    timer.setInterval(40)
+    timer.setTimerType(Qt.TimerType.PreciseTimer)
+    timer.setInterval(8)
+    last_frame = last_size = last_status = None
 
     def tick():
-        nonlocal shown, devices_refreshed
+        nonlocal shown, devices_refreshed, last_frame, last_size, last_status
         if not devices_refreshed and co.audio_status != "closed":
             refresh_devices()
             devices_refreshed = True
@@ -615,24 +759,48 @@ def main_ui():
             hist.setHtml("<br>".join(f"<b>{who}:</b> {escape(text)}" for who, text in messages))
             hist.verticalScrollBar().setValue(hist.verticalScrollBar().maximum())
             shown = messages
-        co.start_playback()
+        co.start_playback(wait_for_paint=img.isVisible() and not win.isMinimized())
         frame, mode, _ = co.current_frame()
-        if frame is not None:
+        if mode == "speaking":
+            profile.tick(co._last_idx, co._turn.player.request.consumed)
+        size = img.size()
+        if frame is not None and (frame is not last_frame or size != last_size):
+            last_frame, last_size = frame, size
             h, w, _ = frame.shape
-            pixmap = QPixmap.fromImage(QImage(frame.data, w, h, 3 * w,
-                                             QImage.Format.Format_RGB888).copy())
-            img.setPixmap(pixmap.scaled(img.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                       Qt.TransformationMode.SmoothTransformation))
+            start = profile.now()
+            image = QImage(frame.data, w, h, 3 * w, QImage.Format.Format_RGB888)
             if mode == "speaking":
+                start = profile.record("qimage_wrap", start)
+            image = image.copy()
+            if mode == "speaking":
+                start = profile.record("qimage_copy", start)
+            pixmap = QPixmap.fromImage(image)
+            if mode == "speaking":
+                start = profile.record("pixmap_conversion", start)
+            pixmap = pixmap.scaled(img.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+            if mode == "speaking":
+                start = profile.record("smooth_scale", start)
+            img.candidate = co._candidate
+            img.setPixmap(pixmap)
+            if mode == "speaking":
+                profile.record("widget_submit", start)
+                if profile.enabled:
+                    profile.submitted(co._last_idx, co._turn.player.pos())
                 co.mark_presented()
-        available = co.state == "listening"
-        for control in (send, mic, testspk):
-            control.setEnabled(available)
-        state.setText("state: %s" % mode)
-        t = co._tele
-        tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s" % (
-            t["cpu"], t["ram"], t["vram"], co.dropped,
-            (f"{co.turn_latencies[-1]:.3f}s" if co.turn_latencies else "—")))
+        availability = co.state == "listening"
+        label = "detecting speech" if availability and co.voice_provisional else mode
+        status = (availability, label, co._tele, co.dropped,
+                  co.turn_latencies[-1] if co.turn_latencies else None)
+        if status != last_status:
+            last_status = status
+            for control in (send, mic, testspk):
+                control.setEnabled(availability)
+            state.setText("state: %s" % label)
+            t = co._tele
+            tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s" % (
+                t["cpu"], t["ram"], t["vram"], co.dropped,
+                (f"{status[-1]:.3f}s" if status[-1] is not None else "—")))
 
     timer.timeout.connect(tick)
     timer.start()

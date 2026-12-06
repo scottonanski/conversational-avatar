@@ -101,3 +101,44 @@ On the RTX 3080, the standalone probe emitted 94 frames for the 90,000-sample Ko
 Seam change is mean absolute RGB difference between adjacent frames, summarized by the median at joins. Among reset variants, adding 200 ms of audio history, lookahead, or both still left the median seam changes between 8.94 and 17.01 on this fixture. This metric can surface jumps for review. Mouth naturalness, expression continuity, minimum context, and playback reserve require additional evidence. See the [probe results](runs_state/window_probe/results.json) and [standalone reference](runs_state/window_probe/whole.mp4).
 
 Two matched native Qt/PortAudio smoke runs used that exact WAV and portrait after listening animation was active. Both callbacks submitted all 90,000 output samples and the microphone callback received 60,743 and 61,438 samples across the speaking interval. Both runs reported zero playback underruns and returned to listening. The renderer produced all 94 frames each time. The GUI submitted 63 and 81 distinct speaking slots before the final tail update. The 1.139 and 1.167 s GUI onset measurements include fixture playback preparation and exclude live Kokoro synthesis. The widget review clip holds the last sampled image over missing slots and uses the original fixture audio. It does not contain an optical display capture or an independent audible-output timing measurement. The cadence and perceptual parity gates remain open. [Latest native metrics](runs_state/window_probe/native_turn.json) · [Live widget clip](runs_state/window_probe/live_widget.mp4) · [Standalone clip](runs_state/window_probe/whole.mp4)
+
+## Phase 2 evidence
+
+### Native presentation
+
+The original 40 ms timer and PortAudio submission cursor delivered 83 of 94 distinct slots in a new instrumented run. Timer p95 was 40.77 ms. The submitted PCM cursor advanced by 768, 832, or 1,040 samples per tick. At 24 kHz each video slot spans 960 samples, so one poll can repeat a slot and another can jump over it. The measured image operations fit well within a frame.
+
+| Original Qt path | p95 |
+| --- | ---: |
+| Wrap RGB buffer as QImage | 0.021 ms |
+| Copy QImage | 0.083 ms |
+| Convert QImage to QPixmap | 0.080 ms |
+| Smooth-scale QPixmap | 0.560 ms |
+| Submit pixmap to QLabel | 0.024 ms |
+| QLabel paint handler | 0.101 ms |
+
+The presenter now polls with an 8 ms precise Qt timer and uses the PortAudio DAC timestamps to interpolate sample position within each submitted buffer. It converts and scales when the frame or widget size changes. The presenter correlates the first DAC buffer with the monotonic session clock and records the clock-read bracket. Idle batches follow monotonic session slots. The active idle batch can play through its tail during speech rendering. The handoff uses that tail as the speech start condition. A long render can still leave the face holding the latest pose.
+
+Each live render retains the post-seam motion and aligned audio history in chunks. The idle and speech requests take an explicit starting checkpoint. On cancellation, the coordinator discards queued motion and holds the last acknowledged Qt paint while the resident FLOAT engine renders the recovery batch from that frame's checkpoint. Qt paint and PortAudio DAC estimates are software observations. Display scanout, audible output and perceptual transition acceptance still need calibration and owner review.
+
+The clocked native runs submitted and painted all 94 speaking slots, with all 90,000 PCM samples submitted and zero output underruns. Three runs recorded paint-spacing p95 of 40.70, 48.02, and 40.76 ms, with estimated DAC-to-paint p95 of 2.83, 9.90, and 3.71 ms respectively. The latest session clock read recorded 0.0072 ms of uncertainty. Cancellation at painted slot 35 produced its first recovered idle paint in 374.8 ms. The motion, audio-feature and seam histories supplied to recovery exactly matched the acknowledged slot. [Instrumented baseline](runs_state/window_probe/phase2_baseline.json) · [Latest native report](runs_state/window_probe/phase2_anchored.json) · [Cancellation report](runs_state/window_probe/phase2_interrupted.json) · [Native widget review](runs_state/window_probe/phase2_clocked_widget.mp4)
+
+### Hands-free microphone trial
+
+The enabled-by-default trial reads the persistent capture ring using a sample cursor. Streaming Silero VAD confirms speech onset, retains bounded pre-roll and provisional PCM, and passes one finalized utterance through the existing coordinator and faster-whisper path. Capture continues during avatar output and speaker diagnostics. The VAD drops its provisional capture during those intervals and re-arms after output drain and a 300 ms guard. The UI exposes the trial toggle and the four-second diagnostic microphone button.
+
+A captured-audio fixture test exercised the ring, VAD, coordinator and local Whisper transcription. The fixture was withheld during a simulated output request and produced one transcript after re-arming. Native speaker and microphone used real PortAudio streams in the presentation runs. Live room speech, echo cancellation and voice interruption remain to be verified.
+
+### FLOAT 400 ms feasibility
+
+The isolated probe compared three Kokoro utterances against matched whole-utterance renders. It measured 400 ms windows with zero or 160 ms of right context. Both variants carried state at the retained frame boundary. The right-context variant discarded lookahead frames and their motion state before the next request.
+
+| 400 ms variant | Isolated compute ratio across utterances | Median RGB change at joins | Best mouth-opening lag against whole render |
+| --- | ---: | ---: | ---: |
+| Zero right context | 0.571–0.635 | 2.10–2.31 | 0–80 ms |
+| 160 ms right context | 0.642–0.711 | 2.17–2.42 | 0–40 ms |
+| Whole-utterance control at those joins | — | 2.43–3.30 | — |
+
+Mouth opening comes from MediaPipe lip landmarks normalized by mouth width. On the plosive-heavy fixture, the whole render opens the mouth at slot 19 while the windowed variants retain a closed pose around the same slot. Right context improved zero-lag correlation across the fixtures, with added audio lookahead and compute. These measurements compare motion against the matched reference. Natural lip synchronization and quality still need paired audible review. The live app continues to render complete speech requests. [Window results](runs_state/window_followup/results.json) · [Plosive seam frames](runs_state/window_followup/stops_seam.png) · [Whole render](runs_state/window_followup/stops_whole.mp4) · [400 ms with right context](runs_state/window_followup/stops_400_plus_160.mp4)
+
+On the shared resident engine, cancelling a running idle request delayed a 400 ms candidate by 57.5–204.6 ms before speech inference could start. The window was ready in 287.3, 341.3, and 438.2 ms across three trials. One trial missed the 400 ms budget before input wait, synthesis, playback reserve or GUI overhead. Production headroom remains unverified. [Idle contention results](runs_state/window_followup/contention.json)

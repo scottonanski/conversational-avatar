@@ -8,7 +8,7 @@ may reach the speaker, and every failure returns an explicit reason.
 import collections
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -73,6 +73,19 @@ class Playback:
     consumed: int = 0
     cancelled: bool = False
     dac_end: float | None = None
+    dac_segments: list = field(default_factory=list)
+
+    def position(self, stream_time, sample_rate):
+        from bisect import bisect_right
+
+        segments = self.dac_segments
+        if not segments:
+            return self.consumed / sample_rate
+        i = bisect_right(segments, stream_time, key=lambda segment: segment[0]) - 1
+        if i < 0:
+            return 0.0
+        start, first, end = segments[i]
+        return min(end, first + (stream_time - start) * sample_rate) / sample_rate
 
     @property
     def completed(self):
@@ -87,6 +100,7 @@ class AudioSystem:
         self.in_sr = in_sr
         self._out_lock = threading.Lock()
         self._output = None  # (Playback, PCM)
+        self._last_output = None
         self._out_stream = None
         self._out_device = None
         self.frames_played = 0
@@ -98,6 +112,7 @@ class AudioSystem:
         self._in_device = None
         self.frames_captured = 0
         self._in_max = in_sr * in_seconds
+        self._in_size = 0
 
     # ---- devices ----
     @staticmethod
@@ -150,9 +165,10 @@ class AudioSystem:
             got = end - request.consumed
             out[:got] = pcm[request.consumed:end]
             self.frames_played += got
+            if dac_time is not None and dac_time > 0:
+                request.dac_segments.append((dac_time, request.consumed, end))
+                request.dac_end = dac_time + got / self.out_sr
             if end == request.total:
-                if dac_time is not None and dac_time > 0:
-                    request.dac_end = dac_time + got / self.out_sr
                 self._output = None
             request.consumed = end
             return got
@@ -179,8 +195,19 @@ class AudioSystem:
         with self._out_lock:
             if self._output is not None:
                 raise RuntimeError("output is already playing")
+            self._last_output = request
             self._output = request, a
         return request
+
+    def output_blocks_capture(self, guard=0.3):
+        request = self._last_output
+        if request is None:
+            return False
+        if not request.cancelled and not request.completed:
+            return True
+        stream = self._out_stream
+        return bool(stream is not None and stream.active and request.dac_end is not None
+                    and stream.time < request.dac_end + guard)
 
     def output_pos(self):
         return self.frames_played / float(self.out_sr)
@@ -202,6 +229,7 @@ class AudioSystem:
         except Exception:
             pass
         self._out_stream = None
+        self._last_output = None
 
     # ---- input ----
     def open_input(self, device=None):
@@ -210,12 +238,7 @@ class AudioSystem:
             return True, "already open (device %s)" % self._in_device
 
         def cb(indata, frames, timing, status):
-            with self._in_lock:
-                self._in_bufs.append(indata[:, 0].copy())
-                self.frames_captured += frames
-                total = sum(len(b) for b in self._in_bufs)
-                while total > self._in_max and self._in_bufs:
-                    total -= len(self._in_bufs.popleft())
+            self._capture(indata[:, 0])
 
         try:
             self._in_stream = sd.InputStream(samplerate=self.in_sr, channels=1,
@@ -226,6 +249,27 @@ class AudioSystem:
         except Exception as e:
             self.close_input()
             return False, "input open failed: %s" % e
+
+    def _capture(self, samples):
+        with self._in_lock:
+            self._in_bufs.append(samples.copy())
+            self.frames_captured += len(samples)
+            self._in_size += len(samples)
+            while self._in_size > self._in_max:
+                self._in_size -= len(self._in_bufs.popleft())
+
+    def capture_since(self, cursor):
+        """Return bounded samples after an absolute capture cursor, plus an overrun flag."""
+        with self._in_lock:
+            end = self.frames_captured
+            first = end - self._in_size
+            skip = max(0, cursor - first)
+            parts = []
+            for block in self._in_bufs:
+                if skip < len(block):
+                    parts.append(block[skip:])
+                skip = max(0, skip - len(block))
+        return end, np.concatenate(parts) if parts else np.empty(0, np.float32), cursor < first
 
     def input_level(self, window=0.5):
         with self._in_lock:
@@ -255,6 +299,7 @@ class AudioSystem:
         self._in_stream = None
         with self._in_lock:
             self._in_bufs.clear()
+            self._in_size = 0
 
     def close(self):
         self.close_output()
@@ -336,7 +381,7 @@ def synthesize(text, out_path, voice="bf_emma", lang="en-gb"):
 class Player:
     """Utterance playback through the persistent output stream.
 
-    The cursor counts submitted frames. Completion uses a DAC time estimate."""
+    Position and completion follow the PortAudio DAC estimates."""
 
     def __init__(self, wav_path, system=None):
         import soundfile as sf
@@ -349,6 +394,8 @@ class Player:
         self.sr_in = sr
         self.t0 = None
         self.request = None
+        self.dac_start_monotonic = None
+        self.clock_read_uncertainty = None
 
     def start(self):
         stream = self.sys._out_stream
@@ -359,7 +406,21 @@ class Player:
         return self.t0
 
     def pos(self):
-        return self.request.consumed / float(self.sys.out_sr)
+        request = self.request
+        if not request.consumed:
+            return None
+        stream = self.sys._out_stream
+        if self.dac_start_monotonic is None and request.dac_segments:
+            before = time.monotonic()
+            now = stream.time
+            after = time.monotonic()
+            self.dac_start_monotonic = (before + after) / 2 + request.dac_segments[0][0] - now
+            self.clock_read_uncertainty = (after - before) / 2
+        else:
+            now = stream.time
+        if request.dac_segments and now < request.dac_segments[0][0]:
+            return None
+        return request.position(now, self.sys.out_sr)
 
     def completed(self):
         request = self.request

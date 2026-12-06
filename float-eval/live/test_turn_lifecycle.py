@@ -189,7 +189,6 @@ class RenderLifecycle(unittest.TestCase):
 
         engine = VisualEngine.__new__(VisualEngine)
         engine.lock = threading.Lock()
-        engine.carry = None
         engine.model = SimpleNamespace(_last_tails=object())
         engine.vram_peak = 0
         engine.dropped = 0
@@ -217,4 +216,4 @@ class RenderLifecycle(unittest.TestCase):
             self.assertEqual(len(closed), 2)
             self.assertTrue(np.all(frames[0] == 1))
             self.assertIs(tails, engine.model._last_tails)
-            self.assertIsNone(engine.carry)
+            self.assertIsNone(engine.model._motion_chunks)

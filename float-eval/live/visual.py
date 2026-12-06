@@ -23,6 +23,25 @@ SOULX = BASE.parent / "soulx-flashhead"
 PORTRAIT = SOULX / "assets_portrait.png"
 
 
+class MotionTrack:
+    """Recover the sampler history at any emitted frame in a request."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    def at(self, index):
+        for first, history, motion, audio in reversed(self.chunks):
+            if first <= index:
+                offset = index - first + 1
+                end = offset + history
+                if end <= motion.shape[1]:
+                    return {"prev_x": motion[:, offset:end].contiguous(),
+                            "prev_wa": audio[:, offset:end].contiguous(),
+                            "seam": motion[:, end - 2:end].contiguous()}
+                break
+        raise IndexError(index)
+
+
 class VisualEngine:
     def __init__(self, ckpt_dir=None):
         from fast_float.core.inference_optimized import OptimizedInferenceAgent
@@ -51,13 +70,13 @@ class VisualEngine:
         self.vram_single_mb = self._poll_vram()
         self.agent = agent
         self.model = st
-        self.carry = None
         self.lock = threading.Lock()
         self.vram_peak = 0
         self.dropped = 0
 
-    def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=10):
-        """Return the frames, timing, and speculative motion tails for this request."""
+    def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=10, carry=None,
+                      track_motion=False):
+        """Return frames, timing and either final tails or an indexed motion track."""
         from fast_float.streaming.dispatcher import FrameDispatcher
 
         while not cancel.is_set():
@@ -93,7 +112,9 @@ class VisualEngine:
                             return
                         frames[slot] = np.asarray(frame).copy()
 
-            self.model._carry_state = self.carry
+            self.model._carry_state = carry
+            chunks = [] if track_motion else None
+            self.model._motion_chunks = chunks
             tap = Tap()
             try:
                 self.agent.run_inference(
@@ -101,6 +122,7 @@ class VisualEngine:
                     emo=emo, nfe=nfe, seed=seed, verbose=False, dispatcher=tap,
                 )
             finally:
+                self.model._motion_chunks = None
                 tap.shutdown(timeout=10)
             if cancel.is_set():
                 raise CancelledError()
@@ -109,7 +131,8 @@ class VisualEngine:
                 raise RuntimeError(error or "renderer produced missing frames")
             self.vram_peak = max(self.vram_peak, self._poll_vram())
             return ([frames[i] for i in range(limit)], first,
-                    time.perf_counter() - start, self.model._last_tails)
+                    time.perf_counter() - start,
+                    MotionTrack(chunks) if track_motion else self.model._last_tails)
         finally:
             self.lock.release()
 
