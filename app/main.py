@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""live/app.py — minimal interactive conversational avatar.
+"""K.A.T.E. desktop application.
 
 Chat (local Ollama or diagnostic backends) + Visual (resident FLOAT Fast, persistent motion
 state across speaking/listening/thinking) + Audio (mic, faster-whisper,
 Kokoro bf_lily, clocked A/V playback). One continuous visual timeline.
 
 Usage:
-  ff/bin/python live/app.py --selftest            # no models, exit 0/1
-  ff/bin/python live/app.py --check-mic           # devices + capture level
-  ff/bin/python live/app.py --scripted-turn "..." # headless E2E -> review mp4
-  ff/bin/python live/app.py                       # full window
+  ./launch-avatar.sh --selftest            # no models, exit 0/1
+  ./launch-avatar.sh --check-mic           # devices + capture level
+  ./launch-avatar.sh --scripted-turn "..." # headless E2E -> review mp4
+  ./launch-avatar.sh                       # full window
 """
 import subprocess
 import sys

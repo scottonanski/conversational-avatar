@@ -6,6 +6,8 @@ after echo cancellation to make its timing and wording reproducible.
 import json
 import os
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from collections import defaultdict
 from unittest.mock import patch
 
@@ -22,7 +24,16 @@ from app.audio import audio
 def main():
     os.environ.update(CHAT_BACKEND="ollama", AVATAR_ECHO_CANCEL="1")
     co = app.Coordinator()
-    fixture, rate = sf.read(app.BASE / "runs_state/window_probe/kokoro.wav", dtype="float32")
+    with TemporaryDirectory() as directory:
+        fixture_path = Path(directory) / "utterance.wav"
+        fixture_audio = audio.AudioSystem()
+        try:
+            generated, detail = fixture_audio.synthesize(
+                "Please bring the bright blue paper. Then take a breath.", fixture_path)
+            assert generated is not None, detail
+            fixture, rate = sf.read(generated, dtype="float32")
+        finally:
+            fixture_audio.close_synthesis()
     assert rate == 24000
     fixture = resample_poly(fixture, 2, 3)
     # Remove leading synthesis silence so the clock measures the utterance onset.
