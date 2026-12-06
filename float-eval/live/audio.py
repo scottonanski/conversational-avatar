@@ -41,6 +41,22 @@ def verify_wav(path, min_seconds=0.2, min_peak=0.02):
     return True, "ok", stats
 
 
+def expected_video_frames(path, fps=25):
+    """Authoritative frame count for a wav: exactly what the renderer emits.
+
+    The renderer computes T = ceil(samples * fps / sr) over the audio it
+    loads, then decodes exactly T frames. The coordinator must expect that
+    same number — not an approximation — or it waits on a quiet timeout
+    for frames that will never exist (e.g. round(4.0*25)+1 = 101 vs 100).
+    """
+    import math
+    import soundfile as sf
+    info = sf.info(str(path))
+    if info.samplerate <= 0:
+        raise ValueError("bad sample rate in %s" % path)
+    return int(math.ceil(info.frames * fps / info.samplerate))
+
+
 def stt_backend():
     try:
         __import__("faster_whisper")

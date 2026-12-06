@@ -280,10 +280,10 @@ class Coordinator:
         self._workers.append(th)
         th.start()
         t = time.perf_counter()
-        import soundfile as _sf
         try:
-            n_exp = int(round(_sf.info(str(out)).duration * 25)) + 1
-        except Exception:
+            n_exp = self.A.expected_video_frames(out)
+        except Exception as e:
+            LOG.warning("expected-frames probe failed: %r", e)
             n_exp = 0
         frames, first_arrival, ok = self._collect("utt", done, n_expected=n_exp, errbox=err)
         m["render_ttff_s"] = round(first_arrival - t, 3)

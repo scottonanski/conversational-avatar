@@ -105,13 +105,15 @@ class VisualEngine:
             n = [0]
             import fast_float.streaming.dispatcher as _d
             self.vram_peak = max(self.vram_peak, self._poll_vram())
-            self.agent.run_inference(res_video_path=None, ref_path=str(PORTRAIT),
-                                     audio_path=str(audio_path), emo=emo, nfe=nfe,
-                                     seed=seed, verbose=False, dispatcher=tap)
             try:
-                tap.shutdown(timeout=10)
-            except Exception as e:
-                print("TAP-SHUTDOWN:", repr(e), flush=True)
+                self.agent.run_inference(res_video_path=None, ref_path=str(PORTRAIT),
+                                         audio_path=str(audio_path), emo=emo, nfe=nfe,
+                                         seed=seed, verbose=False, dispatcher=tap)
+            finally:
+                try:
+                    tap.shutdown(timeout=10)
+                except Exception as e:
+                    print("TAP-SHUTDOWN:", repr(e), flush=True)
             self.carry = self.model._last_tails
             self.vram_peak = max(self.vram_peak, self._poll_vram())
             wall = time.perf_counter() - t0
