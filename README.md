@@ -1,24 +1,37 @@
-# Conversational Avatar — photorealistic, real-time, on one RTX 3080
+# Conversational Avatar
 
-A photographic motion library, two evaluated neural talking-head engines,
-and a working audiovisual conversational application with persistent
-facial motion state — built measurement-first over ~14 hours
-(DON'T GUESS. MEASURE.).
+Kate is a local desktop avatar you can talk to. She animates while listening, preparing a reply, and speaking. You can speak hands-free or type in the transcript panel. With the WebRTC echo-cancelled route active, you can also speak over a reply to interrupt it.
 
-## What this is
+| Component | Live app |
+|---|---|
+| Conversation | Ollama streams replies from Qwen 2.5 1.5B on the CPU. Kate's system prompt is in [`live/chat.py`](float-eval/live/chat.py). |
+| Speech | Faster Whisper transcribes on the CPU. A resident Kokoro server synthesizes the `bf_emma` voice on the CPU. |
+| Animation | Resident StatefulFLOAT carries motion between requests on the GPU. The Qt window follows the audio playback clock while presenting speaking frames. |
 
-Three independent systems coordinated through a thin application —
-Chat, Visual, Audio. No memory systems, no cognitive layers:
+## Run Kate
 
-| System | Implementation | Status |
-|---|---|---|
-| Chat | Interchangeable LLM (`CHAT_BACKEND=echo` default, `openai_compat` via env) | Working |
-| Visual | Resident FLOAT Fast + persistent cross-request motion state | Working, preferred engine |
-| Audio | Mic in (sounddevice), faster-whisper STT, Kokoro TTS (audio.cpp GGUF, `bf_emma`), clocked A/V playback | Working |
+From the repository root on a configured Linux workstation, with Ollama running:
 
-End-to-end: typed or spoken input → reply → her voice → her face moving,
-first speaking frame ~0.2–0.6 s after audio is ready, state never reset.
-Full loop ~3 s (dominated by per-utterance TTS load — the known next cut).
+```bash
+ollama pull qwen2.5:1.5b
+./facial-animation/launch-avatar.sh
+```
+
+Wait for the app to finish warming up, then speak normally. **Hands-free microphone** is enabled by default. **Test mic** and **Test speaker** check the audio devices. For spoken interruption, check that the audio status reports WebRTC echo cancellation. **Esc** can cancel the current turn from the desktop window.
+
+To try a different local model for a session:
+
+```bash
+ollama pull qwen3.5:4b
+AVATAR_OLLAMA_MODEL=qwen3.5:4b ./facial-animation/launch-avatar.sh
+```
+
+The launcher uses `float-eval/ff`, a local Python environment, and enables Ollama and echo cancellation by default. See the [live app guide](float-eval/LIVE.md) for dependencies and the current workstation-specific setup details.
+
+## Measured on the development workstation
+
+- An RTX 3080 10 GB native Qt fixture run painted **94/94 speaking frames** and submitted all 90,000 audio samples with zero playback underruns. That run used prepared audio and measured Qt paint events.
+- On the i7-10700K, six streamed turns with Kate's prompt took a median **0.58 s** to first text chunk ready for synthesis with Qwen 2.5 1.5B and **3.74 s** with Qwen3.5 4B. Both ran CPU-only, with thinking disabled. The measurements stop before synthesis, facial rendering, and playback.
 
 ## Repository map
 
@@ -34,40 +47,13 @@ soulx-flashhead/           FlashHead ladder (cuDNN GGUF build) + hybrid experime
 float-eval/                FLOAT + fast-float evaluation + live application  <-- start here
   EVAL.md                  implementation selection rationale
   FLOAT.md                 official FLOAT findings (13 s cold TTFF, silence holds, emotion works)
-  FF.md                    fast-flat streaming findings (~0.2 s resident TTFF, no incremental audio ingest)
+  FF.md                    fast-float streaming findings (~0.2 s resident TTFF, no incremental audio ingest)
   STATE.md                 persistent motion state (9.1x handoff jolt -> 2.6x)
   LIVE.md                  interactive application + lifecycle/reliability findings
   live/                    the application (chat.py, visual.py, audio.py, app.py)
-  float-eval/upstream  -> submodule: deepbrainai-research/float (ICCV 2025)
+  upstream             -> submodule: deepbrainai-research/float (ICCV 2025)
   fast-float           -> submodule: mohamed-em2m/fast-float (streaming server)
 ```
-
-## Headline measurements (RTX 3080 10 GB, all recorded, none asserted)
-
-- FLOAT inference throughput 36–64 fps, but batch TTFF ~8–13 s — throughput is not latency.
-- fast-float streams first frame in **~0.14–0.23 s** on a resident model; 124 fps delivery; ~5.3 GB VRAM.
-- Persistent motion state cuts utterance-boundary jumps **9.1x → 2.6x** of a normal frame step (independently verified at 7x by a second method).
-- Failed branch preserved honestly: 512-neural + photographic compositing won sharpness (404–450 vs 81–133) but failed human review (mouth seams) — `hybrid/HYBRID.md` records the FAILED verdict.
-- Lifecycle: single residency recovered ~2 GB VRAM (6.8 → 4.8 GB); paced listening burns ~9% GPU vs 81% unpaced; orderly shutdown verified across close-during-listen/render/play.
-
-## Reproduce
-
-Weights are NOT in this repo (FLOAT checkpoints are CC BY-NC-ND: research-only, no redistribution):
-
-```bash
-git clone --recurse-submodules https://github.com/scottonanski/conversational-avatar.git
-cd conversational-avatar/float-eval
-uv python install 3.10 && uv venv --python 3.10 venv   # official FLOAT (torch 2.0.1/cu118)
-uv venv --python 3.10 ff                               # fast-float path (torch 2.7.1/cu126)
-# checkpoints: float.pth (827 MB, HF mirror yuvraj108c/float),
-#   facebook/wav2vec2-base-960h, r-f/wav2vec-english-speech-emotion-recognition
-./ff/bin/python ff_test.py --all        # streaming battery
-./ff/bin/python live/app.py             # the application (echo backend default)
-```
-
-Kokoro TTS runs via the audio.cpp GGUF build (see `soulx-flashhead/EXPERIMENT.md`);
-STT via `pip install faster-whisper`; open `CHAT_BACKEND=openai_compat` with
-`LLM_BASE_URL`/`LLM_MODEL` for a real language model.
 
 ## Licenses
 
