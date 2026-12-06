@@ -8,6 +8,21 @@ import sys
 from pathlib import Path
 
 
+def ollama_target():
+    model = os.getenv("PMM_MODEL")
+    if model:
+        # Mirror the one-shot CLI's provider prefixes. Other colons belong to model tags.
+        prefix, separator, name = model.partition(":")
+        if separator and prefix.lower() in ("openai", "opencode-go", "dummy"):
+            return None
+        if separator and prefix.lower() == "ollama":
+            model = name
+    elif (os.getenv("PMM_PROVIDER") or "ollama").lower() != "ollama":
+        return None
+    return (os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+            model or os.getenv("PMM_OLLAMA_MODEL", "llama3"))
+
+
 def managed_reply(text):
     external_root = os.getenv("PMM_ROOT")
     bundled_root = Path(__file__).resolve().parents[1] / "vendor/pmm-runtime"

@@ -661,6 +661,7 @@ class Coordinator:
             self.audio.close()
             self.audio.close_synthesis()
         self.vis = None
+        self.chat.close()
         return True
 
     def start_playback(self, *, wait_for_paint=False):

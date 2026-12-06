@@ -5,6 +5,7 @@ Backends: ollama (local streaming) | echo (diagnostic) | pmm (persistent managed
 plus LLM_BASE_URL / LLM_API_KEY / LLM_MODEL).
 """
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -28,8 +29,26 @@ class ChatSession:
         self.system = (system or os.environ.get("CHAT_SYSTEM", KATE_SYSTEM_PROMPT)
                        if self.backend != "pmm" else None)
         self.history = []
+        self._ollama_target = None
         if self.system:
             self.history.append({"role": "system", "content": self.system})
+
+    def close(self):
+        target = self._ollama_target
+        self._ollama_target = None
+        if target is None:
+            return
+        base, model = target
+        try:
+            request = urllib.request.Request(
+                base.rstrip("/") + "/api/generate",
+                data=json.dumps({"model": model, "keep_alive": 0}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=2) as response:
+                response.read()
+        except (OSError, ValueError) as exc:
+            logging.getLogger("her").warning("Ollama unload failed for %s: %s", model, exc)
 
     def respond(self, user_text):
         user_text = (user_text or "").strip()
@@ -51,8 +70,10 @@ class ChatSession:
 
     def _ollama(self, messages, *, warmup=False):
         base = os.getenv("AVATAR_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        model = os.getenv("AVATAR_OLLAMA_MODEL", "qwen2.5:1.5b")
+        self._ollama_target = (base, model)
         body = json.dumps({
-            "model": os.getenv("AVATAR_OLLAMA_MODEL", "qwen2.5:1.5b"),
+            "model": model,
             "messages": messages, "stream": not warmup, "think": False, "keep_alive": "10m",
             "options": {"num_gpu": 0, "num_ctx": 1024, "num_thread": 4,
                         "num_predict": 96, "temperature": .5},
@@ -101,8 +122,9 @@ class ChatSession:
 
     def generate(self, user_text):
         if self.backend == "pmm":
-            from live.pmm import managed_reply
+            from live.pmm import managed_reply, ollama_target
 
+            self._ollama_target = ollama_target()
             return managed_reply(user_text)
         if self.streaming:
             import threading
