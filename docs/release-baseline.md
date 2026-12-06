@@ -14,4 +14,4 @@ probe measured software playback events.
 The PMM ledger retained turns across a restart. Granite answered two
 different requests with the same basil-plant reply in both Kate and a
 direct managed-turn replay. This is an open conversational acceptance
-problem. Use separate test ledgers for release validation.
+finding from the prior installation. See [release verification](release-verification.md) for results with the candidate and isolated ledgers.

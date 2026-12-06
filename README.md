@@ -33,4 +33,4 @@ Speak when Kate shows **Listening**, or type a message and press Enter. Use **St
 
 [Persistent Mind Model](https://github.com/scottonanski/persistent-mind-model-v1.0) is a cognitive runtime that builds a conversation from a persistent record of prior experience. Kate ships an independent PMM runtime that manages its own context, identity, experiences and commitments. Kate sends your input to PMM and uses its visible reply for speech and animation. The ledger survives closing and reopening the app. **PMM recorded** means the turn was saved. Playback has its own completion or interruption status.
 
-See the [architecture](docs/architecture.md), [troubleshooting](docs/troubleshooting.md), [research archive](docs/research-index.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
+See the [architecture](docs/architecture.md), [troubleshooting](docs/troubleshooting.md), [release verification](docs/release-verification.md), [research archive](docs/research-index.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
