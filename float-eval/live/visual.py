@@ -84,11 +84,14 @@ class VisualEngine:
                 break
         else:
             raise CancelledError()
+        # Tap's closure keeps this dict alive until a full garbage collection, so it is
+        # emptied on every exit path (return, cancel, error). Otherwise each reply's
+        # frame copies accumulate in RAM between collections.
+        frames = {}
         try:
             if cancel.is_set():
                 raise CancelledError()
             start = time.perf_counter()
-            frames = {}
             first = None
             error = None
 
@@ -134,6 +137,7 @@ class VisualEngine:
                     time.perf_counter() - start,
                     MotionTrack(chunks) if track_motion else self.model._last_tails)
         finally:
+            frames.clear()
             self.lock.release()
 
     @staticmethod
