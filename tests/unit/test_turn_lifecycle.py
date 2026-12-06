@@ -24,7 +24,7 @@ class TurnLifecycle(unittest.TestCase):
         self.co = Coordinator(self.tmp.name)
         self.addCleanup(self.co.shutdown)
         self.co.audio = AudioSystem()
-        self.co.audio._out_stream = SimpleNamespace(active=True)
+        self.co.audio._out_stream = SimpleNamespace(active=True, time=0.0)
         self.co.state = "listening"
 
     def test_playback_uses_turn_wav_and_finishes_fractional_frame(self):
@@ -42,6 +42,41 @@ class TurnLifecycle(unittest.TestCase):
         self.assertTrue(np.all(data == 0.25))
         self.co.current_frame()
         self.assertEqual(self.co.state, "listening")
+
+    def test_long_pmm_reply_plays_once_in_order_over_the_pending_audio_limit(self):
+        self.co.chat.backend = "pmm"
+        sentence = "Here is a longer sentence that tests the managed dialogue playback."
+        reply = " ".join([sentence] * 10)
+        segments = []
+        segment_samples = 4 * self.co.A.TTS_SR
+
+        def synthesize(segment, path):
+            segments.append(segment)
+            sf.write(path, np.full(segment_samples, len(segments) / 16, np.float32), self.co.A.TTS_SR)
+            return path, "fixture"
+
+        track = SimpleNamespace(at=lambda index: index)
+        self.co.vis = SimpleNamespace(
+            render_frames=lambda *args, limit, **kwargs: (list(range(limit)), 0, 0, track),
+        )
+        with patch.object(self.co.chat, "generate", return_value=reply) as generate, \
+             patch.object(self.co.A, "synthesize", side_effect=synthesize):
+            self.assertNotIn("error", self.co.turn_text("tell me more"))
+
+        generate.assert_called_once_with("tell me more")
+        self.assertGreater(len(reply), self.co.A.MAX_TTS_CHARACTERS)
+        self.assertEqual(segments, [sentence] * 10)
+        self.assertIn(("PMM recorded", reply), self.co.transcript)
+        self.assertNotIn(("sys", "PMM playback completed."), self.co.transcript)
+        self.co.start_playback()
+        self.assertLess(self.co._turn.queued_parts, len(segments))
+        for index in range(len(segments)):
+            data, got = self.co.audio._drain(segment_samples)
+            self.assertEqual(got, segment_samples)
+            self.assertTrue(np.all(data == (index + 1) / 16))
+            self.co.current_frame()
+        self.assertEqual(self.co.state, "listening")
+        self.assertIn(("sys", "PMM playback completed."), self.co.transcript)
 
     def test_partial_pcm_is_invalidated(self):
         audio = self.co.audio

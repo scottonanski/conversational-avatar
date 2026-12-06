@@ -11,6 +11,7 @@ Usage:
   ./launch-avatar.sh --scripted-turn "..." # headless E2E -> review mp4
   ./launch-avatar.sh                       # full window
 """
+import re
 import subprocess
 import sys
 import threading
@@ -83,6 +84,20 @@ def vram_mb():
         return -1
 
 
+def speech_segments(reply, limit):
+    """Keep sentences intact when possible and bound each Kokoro input."""
+    for sentence in re.split(r"(?<=[.!?])\s+", reply):
+        remaining = sentence.strip()
+        while len(remaining) > limit:
+            boundary = max((i for i, char in enumerate(remaining[:limit + 1])
+                            if char.isspace()), default=0)
+            boundary = boundary or limit
+            yield remaining[:boundary]
+            remaining = remaining[boundary:].lstrip()
+        if remaining:
+            yield remaining
+
+
 @dataclass
 class Turn:
     files: TemporaryDirectory
@@ -101,6 +116,8 @@ class Turn:
     finished: bool = True
     idle_prefetched: bool = False
     queued_parts: int = 0
+    pmm_recorded: bool = False
+    playback_partial: bool = False
 
 
 class Coordinator:
@@ -440,16 +457,20 @@ class Coordinator:
             started = time.perf_counter()
             reply = self.chat.generate(text)
             metrics["llm_s"] = round(time.perf_counter() - started, 3)
+            is_pmm = self.chat.backend == "pmm"
             with self._lock:
-                if self.chat.backend == "pmm":
+                if is_pmm:
+                    turn.pmm_recorded = True
                     LOG.info("turn %s PMM reply recorded in %.3fs", turn.id, metrics["llm_s"])
                     self.transcript.append(("PMM recorded", reply))
                     if turn.cancel.is_set() or self._stop.is_set():
                         self.transcript.append(("sys", "PMM playback cancelled before it started."))
                 self._require_active(turn)
-                turn.reply = reply
-            if self.chat.backend == "pmm" and len(reply) > self.A.MAX_TTS_CHARACTERS:
-                raise RuntimeError(f"PMM reply exceeds the {self.A.MAX_TTS_CHARACTERS}-character speech limit")
+                if not is_pmm:
+                    turn.reply = reply
+            if is_pmm:
+                self._stream_reply(turn, speech_segments(reply, min(260, self.A.MAX_TTS_CHARACTERS)))
+                return metrics
             started = time.perf_counter()
             wav, via = self.A.synthesize(reply, Path(turn.files.name) / "speech.wav")
             metrics.update(tts_s=round(time.perf_counter() - started, 3), tts_via=via)
@@ -518,7 +539,7 @@ class Coordinator:
             self._idle_next = None
             return self._painted_carry()
 
-    def _stream_reply(self, turn):
+    def _stream_reply(self, turn, segments=None):
         import numpy as np
         import soundfile as sf
 
@@ -528,7 +549,8 @@ class Coordinator:
 
         def synthesize_sentences():
             try:
-                for index, sentence in enumerate(self.chat.sentences(turn.text, stop_producing)):
+                sentences = self.chat.sentences(turn.text, stop_producing) if segments is None else segments
+                for index, sentence in enumerate(sentences):
                     if turn.cancel.is_set() or stop_producing.is_set():
                         break
                     if not index:
@@ -544,6 +566,7 @@ class Coordinator:
             finally:
                 prepared.put(None)
 
+        out_sr = self.audio.out_sr if self.audio is not None else self.A.TTS_SR
         with self._lock:
             self._require_active(turn)
             turn.finished = False
@@ -565,12 +588,13 @@ class Coordinator:
                     raise part
                 sentence, wav = part
                 pcm, sr = sf.read(wav, dtype="float32")
-                if sr != self.audio.out_sr or pcm.ndim != 1:
+                if sr != out_sr or pcm.ndim != 1:
                     raise RuntimeError("Kokoro produced unexpected PCM format")
                 # Each sentence starts on a 25 Hz slot of the shared audio clock.
                 pcm = np.pad(pcm, (0, -len(pcm) % (sr // 25)))
                 total_samples += len(pcm)
-                if total_samples > self.A.MAX_SPEECH_SECONDS * sr:
+                bounded_samples = len(pcm) if turn.pmm_recorded else total_samples
+                if bounded_samples > self.A.MAX_SPEECH_SECONDS * sr:
                     raise RuntimeError("response exceeds the playback limit")
                 sf.write(wav, pcm, sr)
                 count = len(pcm) // (sr // 25)
@@ -596,6 +620,7 @@ class Coordinator:
                 raise
             with self._lock:
                 self._require_active(turn)
+                turn.playback_partial = True
                 self.transcript.append(("sys", "Reply ended early. " + str(exc)))
         finally:
             stop_producing.set()
@@ -606,11 +631,18 @@ class Coordinator:
     def _queue_speech_parts(self, turn):
         while turn.queued_parts < len(turn.parts):
             sentence, pcm, frames, _ = turn.parts[turn.queued_parts]
-            if turn.queued_parts and not self.audio.extend_output(turn.player.request, pcm):
-                return
+            if turn.queued_parts:
+                if turn.pmm_recorded:
+                    queued = self.audio.extend_output(turn.player.request, pcm, bound_pending=True)
+                else:
+                    queued = self.audio.extend_output(turn.player.request, pcm)
+                if not queued:
+                    return
             turn.frames.extend(frames)
             turn.queued_parts += 1
             turn.reply = f"{turn.reply} {sentence}".strip()
+            if turn.pmm_recorded:
+                continue
             if turn.queued_parts == 1:
                 self.transcript.append(("her", turn.reply))
             elif self.transcript and self.transcript[-1][0] == "her":
@@ -632,7 +664,7 @@ class Coordinator:
                 self._reset_idle()
             if turn.player is not None:
                 self.chat.complete(turn.text, turn.reply, interrupted=True)
-            if self.chat.backend == "pmm" and turn.reply:
+            if turn.pmm_recorded:
                 message = ("PMM playback interrupted." if self.state == "speaking"
                            else "PMM playback cancelled before it started.")
                 self.transcript.append(("sys", message))
@@ -718,9 +750,9 @@ class Coordinator:
                 elif time.perf_counter() - turn.player.t0 > turn.player.duration() + 5:
                     self.cancel_turn()
                     self.transcript.append(("sys", "audio output stalled during playback"))
-                elif turn.finished and turn.player.completed():
+                elif turn.finished and turn.queued_parts == len(turn.parts) and turn.player.completed():
                     self.chat.complete(turn.text, turn.reply)
-                    if self.chat.backend == "pmm":
+                    if turn.pmm_recorded and not turn.playback_partial:
                         self.transcript.append(("sys", "PMM playback completed."))
                     self.dropped += len(turn.frames) - 1 - self._last_idx
                     self._turn = None
@@ -803,6 +835,13 @@ def scripted_turn(text):
         turn = co._turn
         frames = turn.frames
         with TemporaryDirectory() as directory:
+            audio = turn.wav
+            if turn.parts:
+                import soundfile as sf
+
+                frames = [frame for _, _, part_frames, _ in turn.parts for frame in part_frames]
+                audio = Path(directory) / "speech.wav"
+                sf.write(audio, np.concatenate([pcm for _, pcm, _, _ in turn.parts]), co.A.TTS_SR)
             video = str(Path(directory) / "video.mp4")
             writer = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"),
                                      25, (frames[0].shape[1], frames[0].shape[0]))
@@ -814,7 +853,7 @@ def scripted_turn(text):
             finally:
                 writer.release()
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video,
-                            "-i", str(turn.wav), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-i", str(audio), "-c:v", "libx264", "-pix_fmt", "yuv420p",
                             "-c:a", "aac", str(co.runs / "scripted_turn.mp4")],
                            check=True)
         strip = np.hstack([cv2.resize(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR), (200, 200))

@@ -145,6 +145,49 @@ def test_spoken_turn_preserves_pmm_controls_without_speaking_them(tmp_path) -> N
     assert any(e["kind"] == "commitment_open" for e in result["events"])
 
 
+def test_spoken_turn_keeps_inline_controls_out_of_playback_and_ledger(tmp_path):
+    class OtherProvider:
+        def generate_reply(self, system_prompt, user_prompt):
+            assert system_prompt.count(SYSTEM_PRIMER) == 1
+            assert '"speech" string' in system_prompt
+            return GenerationResult(
+                text=json.dumps({
+                    "speech": (
+                        '<think>Private reasoning.</think>I am doing well. '
+                        'COMMITMENT_OUTCOME:{"cid":"invented"} '
+                        'COMMITMENT_REVIEW:{\n"cid":"invented"} '
+                        'REFLECTION_REINTERPRETATION:{"cid":"invented"}\n'
+                        'COMMIT: Do not record this.\n'
+                        'How are you?'
+                    ),
+                    "controls": [
+                        "COMMIT: Follow up tomorrow.",
+                        'COMMITMENT_OUTCOME:{"cid":"invented"}',
+                        "COMMITMENT_REVIEW:{bad json",
+                        "CLAIM:bad\nCOMMIT: Also do not record this.",
+                    ],
+                }),
+                status="complete",
+            )
+
+    result = run_one_turn(
+        db_path=str(tmp_path / "other.db"),
+        prompt="How are you?",
+        adapter=OtherProvider(),
+        spoken=True,
+        include_events=True,
+    )
+
+    assert result["generation_status"] == "complete"
+    assert result["assistant"].split() == "I am doing well. How are you?".split()
+    assert "Do not record" not in result["assistant_raw"]
+    assert "Private reasoning" not in result["assistant_raw"]
+    event = next(e for e in result["events"] if e["kind"] == "assistant_message")
+    assert event["meta"]["rejected_spoken_controls"] == 2
+    assert sum(e["kind"] == "commitment_open" for e in result["events"]) == 1
+    assert not any(e["kind"] == "commitment_outcome" for e in result["events"])
+
+
 @pytest.mark.parametrize("response", ["Unstructured text", '{"speech":"","controls":[]}'])
 def test_invalid_spoken_result_is_not_promoted(tmp_path, response) -> None:
     payload = {"response": response, "done": True, "done_reason": "stop"}

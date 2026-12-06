@@ -9,16 +9,29 @@ Echoes user input and emits a single well-formed commitment line.
 
 from __future__ import annotations
 
+import json
+
 from pmm.adapters import GenerationResult
+from pmm.adapters.spoken import spoken_result
 
 
 class DummyAdapter:
+    def __init__(self, spoken: bool = False) -> None:
+        self.spoken = spoken
+
     def generate_reply(self, system_prompt: str, user_prompt: str) -> GenerationResult:
-        return GenerationResult(
-            text=f"Echo: {user_prompt}\nCOMMIT: note this item",
+        speech = f"Echo: {user_prompt}"
+        control = "COMMIT: note this item"
+        if self.spoken:
+            text = json.dumps({"speech": speech, "controls": [control]})
+        else:
+            text = f"{speech}\n{control}"
+        result = GenerationResult(
+            text=text,
             status="complete",
             meta={"provider": "dummy"},
         )
+        return spoken_result(result) if self.spoken else result
 
     # Deterministic latency hint for diagnostics (ms)
     deterministic_latency_ms: int = 0

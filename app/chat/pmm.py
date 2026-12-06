@@ -42,9 +42,7 @@ def managed_reply(text):
     model = os.getenv("PMM_MODEL", settings()["pmm"]["model"])
     if model:
         command.extend(("--model", model))
-    target = ollama_target()
-    if target and target[1].partition(":")[0] == "granite4.2":
-        command.append("--spoken")
+    command.append("--spoken")
 
     lock_path = ledger.with_name(ledger.name + ".kate.lock")
     try:

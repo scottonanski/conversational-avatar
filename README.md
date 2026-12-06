@@ -41,6 +41,6 @@ This sends conversation text to Ollama Cloud for that session and uses your Olla
 ./launch-pmm.sh
 ```
 
-[Persistent Mind Model](https://github.com/scottonanski/persistent-mind-model-v1.0) is a cognitive runtime that builds a conversation from a persistent record of prior experience. Kate ships an independent PMM runtime that manages its own context, identity, experiences and commitments. Kate sends your input to PMM and uses its visible reply for speech and animation. The ledger survives closing and reopening the app. **PMM recorded** means the turn was saved. Playback has its own completion or interruption status.
+[Persistent Mind Model](https://github.com/scottonanski/persistent-mind-model-v1.0) is a cognitive runtime that builds a conversation from a persistent record of prior experience. Kate ships an independent PMM runtime that manages its own context, identity, experiences and commitments. Kate sends your input to PMM and plays only the dialogue field through speech and animation. PMM processes cognitive controls separately, and Kate plays longer replies in short segments. The ledger survives closing and reopening the app. **PMM recorded** means the turn was saved. Playback has its own completion or interruption status.
 
 See the [architecture](docs/architecture.md), [troubleshooting](docs/troubleshooting.md), [release verification](docs/release-verification.md), [research archive](docs/research-index.md), and [third-party notices](THIRD_PARTY_NOTICES.md).

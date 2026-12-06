@@ -15,6 +15,8 @@ from pmm.adapters import (
     resolve_output_budget_tokens,
 )
 
+from pmm.adapters.spoken import SPOKEN_INSTRUCTIONS, SPOKEN_SCHEMA, spoken_result
+
 
 class OllamaAdapter:
     """Ollama transport for an already complete system prompt."""
@@ -48,17 +50,7 @@ class OllamaAdapter:
     def generate_reply(
         self, system_prompt: str, user_prompt: str
     ) -> GenerationResult:
-        output_format = ""
-        if self.spoken:
-            output_format = (
-                "\n\nReturn a JSON object. Put only the words you would say aloud "
-                "to the user in speech. Answer the question directly in one or "
-                "two short sentences for live playback. Mention ledger, retrieval, "
-                "or response mechanics only if the user asks about them. "
-                "Put the existing PMM control lines and "
-                "optional assistant.v1 header in controls, using their original syntax. "
-                "Do not include analysis or notes."
-            )
+        output_format = SPOKEN_INSTRUCTIONS if self.spoken else ""
         prompt = f"{system_prompt}{output_format}\nUser: {user_prompt}\nAssistant:"
         prompt_measurements = {
             "adapter_system_primer_insertions": 0,
@@ -76,15 +68,7 @@ class OllamaAdapter:
         }
         if self.spoken:
             body["think"] = False
-            body["format"] = {
-                "type": "object",
-                "properties": {
-                    "speech": {"type": "string"},
-                    "controls": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["speech", "controls"],
-                "additionalProperties": False,
-            }
+            body["format"] = SPOKEN_SCHEMA
         # Record generation params deterministically
         generation_meta = {
             "provider": "ollama",
@@ -147,30 +131,5 @@ class OllamaAdapter:
             "thinking_present": isinstance(thinking, str) and bool(thinking),
             "thinking_char_count": len(thinking) if isinstance(thinking, str) else 0,
         }
-        if self.spoken and status == "complete":
-            try:
-                structured = json.loads(text)
-                speech = structured["speech"].strip()
-                controls = structured["controls"]
-                if (
-                    not speech
-                    or "<think>" in speech.casefold()
-                    or "</think>" in speech.casefold()
-                    or not isinstance(controls, list)
-                    or any(
-                        not isinstance(line, str) or len(line.splitlines()) > 1
-                        for line in controls
-                    )
-                ):
-                    raise ValueError("Invalid spoken response")
-            except (ValueError, TypeError, AttributeError, KeyError):
-                status = "indeterminate"
-                meta["error_category"] = "invalid_spoken_response"
-            else:
-                # Keep the existing first-line header and marker grammar for PMM.
-                if controls and controls[0].lstrip().startswith("{"):
-                    text = "\n".join([controls[0], speech, *controls[1:]])
-                else:
-                    text = "\n".join([speech, *controls])
-                meta["spoken_text"] = speech
-        return GenerationResult(text=text, status=status, meta=meta)
+        result = GenerationResult(text=text, status=status, meta=meta)
+        return spoken_result(result) if self.spoken else result

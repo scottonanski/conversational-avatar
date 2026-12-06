@@ -2,7 +2,7 @@
 backend = "ollama"
 
 [ollama]
-model = "gemma4:e2b-it-qat"
+model = "llama3.2:latest"
 url = "http://127.0.0.1:11434"
 context_size = 1024
 gpu_layers = 0
@@ -11,7 +11,7 @@ max_reply_tokens = 96
 temperature = 0.5
 
 [pmm]
-model = "ollama:gemma4:e2b-it-qat"
+model = "llama3.2:latest"
 ollama_url = "http://localhost:11434"
 
 [speech_recognition]

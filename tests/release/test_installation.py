@@ -91,7 +91,7 @@ class Providers(TestCase):
     def test_pmm_passes_input_and_uses_visible_reply(self):
         with TemporaryDirectory() as directory, patch.dict(pmm.os.environ, {
             "PMM_DB": str(Path(directory) / "ledger.db"),
-            "PMM_MODEL": "ollama:granite4.2:8b",
+            "PMM_MODEL": "openai:test-model",
             "PYTHONPATH": "/external/pmm",
         }, clear=True):
             provider = {"assistant": "Visible reply", "raw_assistant": "Reasoning",

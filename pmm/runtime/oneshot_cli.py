@@ -24,12 +24,7 @@ from pmm.runtime.loop import RuntimeLoop
 from pmm.adapters import (
     resolve_application_output_budget,
 )
-from pmm.core.semantic_extractor import (
-    extract_commitments,
-    extract_closures,
-    extract_claims,
-    extract_reflect,
-)
+from pmm.adapters.spoken import SpokenAdapter, visible_dialogue
 
 
 def resolve_provider_and_model(
@@ -89,12 +84,10 @@ def instantiate_adapter(
     spoken: bool = False,
 ) -> Any:
     """Instantiate the adapter for the resolved provider and model."""
-    if spoken and provider != "ollama":
-        raise ValueError("Spoken output is supported by the Ollama adapter")
     if provider == "openai":
         from pmm.adapters.openai_adapter import OpenAIAdapter
 
-        return OpenAIAdapter(
+        adapter = OpenAIAdapter(
             model=model,
             output_budget_tokens=output_budget_tokens,
             output_budget_source=output_budget_source,
@@ -111,7 +104,7 @@ def instantiate_adapter(
     elif provider == "opencode-go":
         from pmm.adapters.opencode_adapter import OpenCodeGoAdapter
 
-        return OpenCodeGoAdapter(
+        adapter = OpenCodeGoAdapter(
             model=model,
             output_budget_tokens=output_budget_tokens,
             output_budget_source=output_budget_source,
@@ -119,8 +112,10 @@ def instantiate_adapter(
     elif provider == "dummy":
         from pmm.adapters.dummy_adapter import DummyAdapter
 
-        return DummyAdapter()
-    raise ValueError(f"Unknown or unsupported provider: {provider}")
+        return DummyAdapter(spoken=spoken)
+    else:
+        raise ValueError(f"Unknown or unsupported provider: {provider}")
+    return SpokenAdapter(adapter) if spoken else adapter
 
 
 def run_one_turn(
@@ -166,6 +161,8 @@ def _run_one_turn_owned(
     """Run one turn while the caller retains fenced writer ownership."""
 
     # 1. Resolve LLM Adapter if not injected (for testing compatibility)
+    if adapter is not None and spoken:
+        adapter = SpokenAdapter(adapter)
     if adapter is None:
         resolved_provider, resolved_model = resolve_provider_and_model(model, provider)
         if resolved_provider == "dummy":
@@ -232,24 +229,10 @@ def _run_one_turn_owned(
     assistant_visible = ""
     if assistant_msg:
         assistant_raw = assistant_msg.get("content") or ""
-        spoken_text = (assistant_msg.get("meta") or {}).get("spoken_text")
-
-        # Clean visible response (remove PMM markers)
-        visible_lines = []
-        for ln in (assistant_raw if spoken_text is None else spoken_text).splitlines():
-            if (
-                extract_commitments([ln])
-                or extract_closures([ln])
-                or extract_reflect([ln]) is not None
-            ):
-                continue
-            try:
-                if extract_claims([ln]):
-                    continue
-            except ValueError:
-                pass
-            visible_lines.append(ln)
-        assistant_visible = "\n".join(visible_lines).strip()
+        if spoken:
+            assistant_visible = (assistant_msg.get("meta") or {}).get("spoken_text", "")
+        else:
+            assistant_visible = visible_dialogue(assistant_raw)
 
     # Extract opened CIDs from persisted event metadata
     opened_cids = [
@@ -412,7 +395,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--spoken", action="store_true",
-        help="Request separate spoken output and PMM controls from Ollama",
+        help="Request separate spoken output and PMM controls",
     )
     parser.add_argument(
         "--output-budget-tokens",

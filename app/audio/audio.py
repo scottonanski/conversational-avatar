@@ -229,12 +229,16 @@ class AudioSystem:
             self._output = request
         return request
 
-    def extend_output(self, request, pcm):
+    def extend_output(self, request, pcm, *, bound_pending=False):
         """Queue another prepared 24 kHz segment on the same DAC clock."""
         with self._out_lock:
             if request.cancelled or self._last_output is not request:
                 return False
-            if request.total + len(pcm) > MAX_SPEECH_SECONDS * self.out_sr:
+            limit = MAX_SPEECH_SECONDS * self.out_sr
+            if bound_pending:
+                if request.total - request.consumed + len(pcm) > limit:
+                    return False
+            elif request.total + len(pcm) > limit:
                 raise ValueError("response exceeds the playback limit")
             request.pending.append(pcm)
             request.total += len(pcm)
