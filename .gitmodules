@@ -1,9 +1,3 @@
-[submodule "float-eval/upstream"]
-	path = float-eval/upstream
-	url = https://github.com/deepbrainai-research/float.git
-[submodule "float-eval/fast-float"]
-	path = float-eval/fast-float
-	url = https://github.com/mohamed-em2m/fast-float.git
-[submodule "soulx-flashhead/src_audio_cpp"]
-	path = soulx-flashhead/src_audio_cpp
-	url = https://github.com/0xShug0/audio.cpp.git
+[submodule "kate-fast-float"]
+    path = third_party/fast-float
+    url = https://github.com/mohamed-em2m/fast-float.git
