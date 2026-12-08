@@ -1,8 +1,7 @@
 """Chat — interchangeable LLM backend with ordinary session history.
 
-Backends: ollama (local streaming) | echo (diagnostic) | pmm (persistent managed turn) | openai_compat (any OpenAI-compatible
-/chat/completions endpoint via stdlib urllib; CHAT_BACKEND=openai_compat
-plus LLM_BASE_URL / LLM_API_KEY / LLM_MODEL).
+Backends: ollama | gemini (streaming) | echo (diagnostic) | pmm (persistent managed turn) | openai_compat (any OpenAI-compatible
+/chat/completions endpoint via stdlib urllib).
 """
 import json
 import logging
@@ -10,6 +9,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+import urllib.parse
 
 from dotenv import dotenv_values
 
@@ -21,8 +21,8 @@ from app.config import ROOT, settings
 
 class ChatSession:
     def __init__(self, backend=None, system=None):
-        self.backend = backend or os.environ.get("CHAT_BACKEND", settings()["conversation"]["backend"])
-        self.system = (system or os.environ.get("CHAT_SYSTEM") or (ROOT / "config/prompts/chat.txt").read_text(encoding="utf-8").strip()
+        self.backend = backend or os.environ.get("KATE_LAUNCH_BACKEND", settings()["conversation"]["backend"])
+        self.system = (system or (ROOT / "config/prompts/chat.txt").read_text(encoding="utf-8").strip()
                        if self.backend != "pmm" else None)
         self.history = []
         self._ollama_target = None
@@ -57,7 +57,7 @@ class ChatSession:
 
     @property
     def streaming(self):
-        return self.backend == "ollama"
+        return self.backend in ("ollama", "gemini")
 
     def _messages(self, user_text):
         offset = int(bool(self.system))
@@ -79,8 +79,8 @@ class ChatSession:
             base = "https://ollama.com"
             payload["model"] = self._cloud_model
         else:
-            base = os.getenv("AVATAR_OLLAMA_URL", config["url"]).rstrip("/")
-            model = os.getenv("AVATAR_OLLAMA_MODEL", config["model"])
+            base = config["url"].rstrip("/")
+            model = config["model"]
             self._ollama_target = (base, model)
             payload.update(model=model, keep_alive="10m")
             payload["options"].update(
@@ -103,12 +103,15 @@ class ChatSession:
             raise RuntimeError(f"Ollama HTTP {exc.code}. {detail}") from exc
 
     def warmup(self):
-        if self._cloud_model:
+        if self.backend != "ollama" or self._cloud_model:
             return
         with self._ollama([], warmup=True) as response:
             response.read()
 
     def stream_text(self, user_text, cancel):
+        if self.backend == "gemini":
+            yield from self._gemini_stream(user_text, cancel)
+            return
         with self._ollama(self._messages(user_text)) as response:
             for line in response:
                 if cancel.is_set():
@@ -122,18 +125,86 @@ class ChatSession:
                     return
             raise RuntimeError("Ollama disconnected before finishing")
 
+    def _gemini_stream(self, user_text, cancel):
+        local = dotenv_values(ROOT / ".env", interpolate=False)
+        key = (os.environ.get("GEMINI_API_KEY") or local.get("GEMINI_API_KEY") or "").strip()
+        if not key:
+            raise RuntimeError("Gemini needs GEMINI_API_KEY in .env or the environment.")
+        config = settings()["gemini"]
+        model = config["model"].strip()
+        messages = self._messages(user_text)
+        payload = {"contents": [
+            {"role": "model" if message["role"] == "assistant" else "user",
+             "parts": [{"text": message["content"]}]}
+            for message in messages if message["role"] != "system"
+        ]}
+        if self.system:
+            payload["systemInstruction"] = {"parts": [{"text": self.system}]}
+        options = {target: config[source] for source, target in (
+            ("temperature", "temperature"), ("top_p", "topP"), ("top_k", "topK"),
+            ("max_output_tokens", "maxOutputTokens")) if source in config}
+        if options:
+            payload["generationConfig"] = options
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/" +
+               urllib.parse.quote(model, safe="") + ":streamGenerateContent?alt=sse")
+        request = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
+        request.add_unredirected_header("x-goog-api-key", key)
+        try:
+            response = urllib.request.urlopen(request, timeout=30)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 503:
+                raise RuntimeError("Gemini is temporarily unavailable or overloaded; try again later.") from exc
+            raise RuntimeError(f"Gemini request failed (HTTP {exc.code}); check the API key, model and quota.") from exc
+        with response:
+            data = []
+            finished = False
+            for raw in response:
+                if cancel.is_set():
+                    return
+                line = raw.decode("utf-8").rstrip("\r\n")
+                if line.startswith("data:"):
+                    data.append(line[5:].lstrip())
+                    continue
+                if line or not data:
+                    continue
+                part = json.loads("\n".join(data))
+                data.clear()
+                if part.get("error"):
+                    raise RuntimeError("Gemini returned an error during generation.")
+                if part.get("promptFeedback", {}).get("blockReason"):
+                    raise RuntimeError("Gemini blocked the request.")
+                for candidate in part.get("candidates", []):
+                    for item in candidate.get("content", {}).get("parts", []):
+                        if item.get("text") and not item.get("thought"):
+                            yield item["text"]
+                    reason = candidate.get("finishReason")
+                    if reason:
+                        if reason not in ("STOP", "MAX_TOKENS"):
+                            raise RuntimeError(f"Gemini stopped generation: {reason}.")
+                        finished = True
+            if not finished and not cancel.is_set():
+                raise RuntimeError("Gemini disconnected before finishing.")
+
     def sentences(self, user_text, cancel):
         pending = ""
+        first_segment = True
         for delta in self.stream_text(user_text, cancel):
             pending += delta
-            # Synthesize at punctuation. Keep short acknowledgements attached
-            # to the phrase that follows, and leave numbers such as 2.5 intact.
-            for boundary in re.finditer(r'[.!?]["”]?(?=\s)', pending):
-                if len(pending[:boundary.end()].split()) >= 5:
+            # Release the first complete clause when it is long enough to
+            # carry useful speech. Later segments retain sentence context.
+            boundaries = r'[.!?]["”]?(?=\s)'
+            if first_segment:
+                boundaries = r'[.!?,;:]["”]?(?=\s)'
+            for boundary in re.finditer(boundaries, pending):
+                text = pending[:boundary.end()].strip()
+                minimum_words = 6 if text.rstrip('"”')[-1] in ",;:" else 5
+                if len(text.split()) >= minimum_words:
                     break
             else:
                 continue
-            yield pending[:boundary.end()].strip()
+            yield text
+            first_segment = False
             pending = pending[boundary.end():].lstrip()
         if pending.strip() and not cancel.is_set():
             yield pending.strip()
@@ -169,13 +240,15 @@ class ChatSession:
         return "I hear you — you said: %s." % text[:280]
 
     def _openai_compat(self, messages):
-        base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
-        model = os.environ.get("LLM_MODEL", "")
-        key = os.environ.get("LLM_API_KEY", "")
+        config = settings()["openai_compat"]
+        base = config.get("url", "").rstrip("/")
+        model = config.get("model", "")
+        key = (os.environ.get("LLM_API_KEY") or dotenv_values(ROOT / ".env", interpolate=False).get("LLM_API_KEY") or "").strip()
         if not base or not model:
-            return "(openai_compat configured without LLM_BASE_URL/MODEL; check env.)"
+            return "(openai_compat needs url and model in config/settings.toml.)"
         body = json.dumps({"model": model, "messages": messages,
-                           "max_tokens": 120, "temperature": 0.7}).encode()
+                           "max_tokens": config.get("max_reply_tokens", 120),
+                           "temperature": config.get("temperature", 0.7)}).encode()
         req = urllib.request.Request(base + "/chat/completions", data=body,
             headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})})
         try:

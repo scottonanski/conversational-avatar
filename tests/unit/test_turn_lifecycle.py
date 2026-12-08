@@ -16,7 +16,7 @@ from app.audio.audio import AudioSystem
 
 class TurnLifecycle(unittest.TestCase):
     def setUp(self):
-        backend = patch.dict(os.environ, {"CHAT_BACKEND": "echo"})
+        backend = patch.dict(os.environ, {"KATE_LAUNCH_BACKEND": "echo"})
         backend.start()
         self.addCleanup(backend.stop)
         self.tmp = tempfile.TemporaryDirectory()

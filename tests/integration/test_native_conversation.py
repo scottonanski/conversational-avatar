@@ -22,7 +22,8 @@ from app.audio import audio
 
 
 def main():
-    os.environ.update(CHAT_BACKEND="ollama", AVATAR_ECHO_CANCEL="1")
+    os.environ.setdefault("KATE_LAUNCH_BACKEND", "ollama")
+    os.environ["AVATAR_ECHO_CANCEL"] = "1"
     co = app.Coordinator()
     with TemporaryDirectory() as directory:
         fixture_path = Path(directory) / "utterance.wav"
@@ -38,6 +39,8 @@ def main():
     fixture = resample_poly(fixture, 2, 3)
     # Remove leading synthesis silence so the clock measures the utterance onset.
     fixture = fixture[max(0, np.flatnonzero(np.abs(fixture) > .01)[0] - 128):]
+    final_voiced_sample = int(np.flatnonzero(np.abs(fixture) > .01)[-1])
+    final_voiced_callback = None
     ink = defaultdict(set)
     motion_paints = defaultdict(list)
     paint_gaps = defaultdict(list)
@@ -57,9 +60,11 @@ def main():
     capture = audio.AudioSystem._capture
 
     def inject(system, samples):
-        nonlocal cursor
+        nonlocal cursor, final_voiced_callback
         if injection_at is not None and cursor < len(fixture):
             length = min(len(samples), len(fixture) - cursor)
+            if cursor <= final_voiced_sample < cursor + length:
+                final_voiced_callback = time.perf_counter()
             samples = samples.copy()
             samples[:length] += fixture[cursor:cursor + length]
             cursor += length
@@ -145,6 +150,8 @@ def main():
             assert co.chat.history[-3]["content"] == "[response interrupted]", co.chat.history
             result = {
                 **completed,
+                "last_voiced_callback_to_followup_turn_s": round(
+                    followup_turn.start - final_voiced_callback, 4),
                 "interruption_to_stop_request_ms": round((cancelled_at - injection_at) * 1000, 1),
                 "estimated_pcm_buffer_after_stop_ms": round(buffered_stop_ms, 1),
                 "interrupted_pcm_submitted_over_total": interrupted_samples,

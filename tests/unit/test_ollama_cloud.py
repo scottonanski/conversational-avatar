@@ -32,11 +32,17 @@ class OllamaCloud(TestCase):
         )
 
     def test_key_alone_keeps_normal_chat_local(self):
+        os.environ.update(AVATAR_OLLAMA_MODEL="ignored", AVATAR_OLLAMA_URL="http://ignored")
         self.reply()
         self.assertEqual(ChatSession("ollama", system="Test").respond("Hi"), "Hello.")
         request = self.send.call_args.args[0]
         self.assertEqual(request.full_url, settings()["ollama"]["url"].rstrip("/") + "/api/chat")
         self.assertEqual(json.loads(request.data)["model"], settings()["ollama"]["model"])
+        config = settings()["ollama"]
+        self.assertEqual(json.loads(request.data)["options"], {
+            "temperature": config["temperature"], "num_gpu": config["gpu_layers"],
+            "num_ctx": config["context_size"], "num_thread": config["cpu_threads"],
+            "num_predict": config["max_reply_tokens"]})
         self.assertIsNone(request.get_header("Authorization"))
 
     def test_cloud_session_streams_only_visible_text_and_skips_local_lifecycle(self):

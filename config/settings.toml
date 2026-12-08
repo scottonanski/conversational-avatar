@@ -1,24 +1,46 @@
+# ==========================================
+# CONVERSATIONAL AI
+# ==========================================
+
+# Choose your AI provider: gemini, ollama, pmm, openai_compat
 [conversation]
 backend = "ollama"
 
+# Google Gemini (cloud): change model to select a Gemini model.
+[gemini]
+model = "gemini-flash-latest"
+# Uncomment to override model defaults for generation.
+# temperature = 1.0
+# top_p = 0.95
+# top_k = 40
+# max_output_tokens = 1024
+
+# Ollama (local): change model to select an installed model.
 [ollama]
-model = "llama3.2:latest"
+model = "qwen3.5:4b"
 url = "http://127.0.0.1:11434"
 context_size = 1024
+# Keep the language model on the CPU so FLOAT has room on a 10 GB GPU.
 gpu_layers = 0
 cpu_threads = 4
 max_reply_tokens = 96
 temperature = 0.5
 
+# OpenAI-compatible service: set its URL and model.
+[openai_compat]
+# url = "http://127.0.0.1:8000/v1"
+# model = "model-name"
+# max_reply_tokens = 120
+# temperature = 0.7
+
+# PMM: select the model used by the PMM runtime.
 [pmm]
 model = "llama3.2:latest"
 ollama_url = "http://localhost:11434"
 
 [speech_recognition]
-# Relative to the Kate installation. Setup installs this Whisper tiny model.
-model = "models/whisper/tiny"
-device = "cpu"
-precision = "int8"
+# Relative to the Kate installation. Setup installs Cactus Whistle for CPU transcription.
+model = "models/whistle/whistle.cact"
 
 [voice]
 voice = "bf_lily"
@@ -32,3 +54,5 @@ sampling_steps = 10
 [audio]
 hands_free = true
 echo_cancellation = true
+# microphone_source = "PipeWire source name"
+# speaker_sink = "PipeWire sink name"

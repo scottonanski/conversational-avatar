@@ -1,0 +1,90 @@
+{
+  "recorder_label": "standalone-native-working-baseline",
+  "summary": {
+    "normal": {
+      "sentences": 1,
+      "reply": "I don't think you gave me any instructions to repeat.",
+      "first_paint_s": 5.837,
+      "painted": 92,
+      "expected": 92,
+      "pcm_samples": 88320,
+      "largest_dac_gap_ms": 0.0
+    },
+    "followup": {
+      "sentences": 1,
+      "reply": "I think you're trying to be funny, but that sentence doesn't make sense.",
+      "first_paint_s": 5.321,
+      "painted": 107,
+      "expected": 107,
+      "pcm_samples": 102720,
+      "largest_dac_gap_ms": 0.0
+    },
+    "interruption_to_stop_request_ms": 129.7,
+    "estimated_pcm_buffer_after_stop_ms": 36.7,
+    "interrupted_pcm_submitted_over_total": [
+      13824,
+      139200
+    ],
+    "transcribed": "Please bring the bright blue paper then take a breath.",
+    "echo_cancel_capture_samples": 643885,
+    "avatar_rss_mib": 2938,
+    "gpu_mib_at_visual_startup": 4315,
+    "peak_gpu_mib_observed_during_render": 5897,
+    "portaudio_underruns": 0,
+    "kokoro_processes_observed": 1,
+    "motion_paints_by_state": {
+      "listening": 92,
+      "thinking": 343,
+      "rendering": 72,
+      "speaking": 221
+    },
+    "largest_gap_before_paint_ms": {
+      "listening": 485.1,
+      "thinking": 141.6,
+      "rendering": 43.6,
+      "speaking": 449.4
+    }
+  },
+  "turns_in_order": [
+    {
+      "dac_s": 5.826965855998424,
+      "signal_s": 6.071924189331757,
+      "first_paint_s": 5.836592869000015,
+      "slots": 92,
+      "paint_fps": 25.001887518886363,
+      "p95_gap_ms": 47.02047950013366,
+      "max_gap_ms": 48.91815100199892
+    },
+    {
+      "dac_s": 6.399819439502608,
+      "signal_s": 6.680152772835941,
+      "first_paint_s": 6.404556339999544,
+      "slots": 14,
+      "paint_fps": 24.841929085380347,
+      "p95_gap_ms": 45.23590060125571,
+      "max_gap_ms": 46.18121200110181
+    },
+    {
+      "dac_s": 5.3098752875012,
+      "signal_s": 5.563166954167866,
+      "first_paint_s": 5.32038920299965,
+      "slots": 107,
+      "paint_fps": 25.05108225857089,
+      "p95_gap_ms": 44.320860252810235,
+      "max_gap_ms": 47.45326299962471
+    }
+  ],
+  "stage_log": [
+    "turn 125aa320f01640f594ec1ecaf3ccd16e first sentence 3.287s after submitted text",
+    "turn 125aa320f01640f594ec1ecaf3ccd16e sentence 1 synthesized: kokoro/bf_lily 1.40s {'seconds': 3.65, 'peak': 0.5493, 'rms': 0.0615, 'sr': 24000}",
+    "turn 125aa320f01640f594ec1ecaf3ccd16e sentence 1 ready: 92 frames, FLOAT 0.998s, turn 5.754s",
+    "turn 4dee8d3ec8dc4a1a872b6d499661a1a4 first sentence 1.891s after submitted text",
+    "turn 4dee8d3ec8dc4a1a872b6d499661a1a4 sentence 1 synthesized: kokoro/bf_lily 2.95s {'seconds': 5.8, 'peak': 0.4731, 'rms': 0.059, 'sr': 24000}",
+    "turn 4dee8d3ec8dc4a1a872b6d499661a1a4 sentence 1 ready: 145 frames, FLOAT 1.488s, turn 6.334s",
+    "turn 4dee8d3ec8dc4a1a872b6d499661a1a4 sentence 2 synthesized: kokoro/bf_lily 2.92s {'seconds': 7.45, 'peak': 0.5833, 'rms': 0.0578, 'sr': 24000}",
+    "turn d109733a063c479bad5eed72346e05a8 transcribed in 0.705s (faster-whisper/tiny)",
+    "turn d109733a063c479bad5eed72346e05a8 first sentence 1.788s after submitted text",
+    "turn d109733a063c479bad5eed72346e05a8 sentence 1 synthesized: kokoro/bf_lily 1.58s {'seconds': 4.28, 'peak': 0.4252, 'rms': 0.0593, 'sr': 24000}",
+    "turn d109733a063c479bad5eed72346e05a8 sentence 1 ready: 107 frames, FLOAT 1.159s, turn 5.240s"
+  ]
+}

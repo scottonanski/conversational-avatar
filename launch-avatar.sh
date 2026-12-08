@@ -9,7 +9,7 @@ if [[ "${1:-}" == "--ollama-cloud" ]]; then
         printf 'Usage: %s --ollama-cloud MODEL\n' "$0" >&2
         exit 2
     fi
-    export CHAT_BACKEND=ollama
+    export KATE_LAUNCH_BACKEND=ollama
     export AVATAR_OLLAMA_CLOUD_MODEL="$2"
     shift 2
 fi

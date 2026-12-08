@@ -5,6 +5,7 @@ continuous capture and level metering). Kokoro lives in a session-owned CPU
 server. Synthesized audio is verified before it may reach the speaker.
 """
 import collections
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -26,11 +27,12 @@ def load_transcriber(model=None):
     global _stt
     with _stt_lock:
         if _stt is None:
-            from faster_whisper import WhisperModel
+            from cactus import Whistle
 
             config = settings()["speech_recognition"]
             model = model or ROOT / config["model"]
-            _stt = WhisperModel(str(model), device=config["device"], compute_type=config["precision"])
+            os.environ.setdefault("CACTUS_LIB_PATH", str(ROOT / ".app-data/cactus/libcactus.so"))
+            _stt = Whistle(weights=str(model))
         return _stt
 
 
@@ -71,8 +73,8 @@ def expected_video_frames(path, fps=25):
 
 def stt_backend():
     try:
-        __import__("faster_whisper")
-        return "faster-whisper"
+        __import__("cactus")
+        return "cactus-whistle"
     except Exception as e:
         return "unavailable (%s)" % e
 
@@ -387,8 +389,8 @@ class AudioSystem:
 
     def transcribe(self, wav_path, model=None):
         try:
-            segs, _ = load_transcriber(model).transcribe(str(wav_path), beam_size=1)
-            return " ".join(s.text for s in segs).strip(), "faster-whisper/%s" % (model or Path(settings()["speech_recognition"]["model"]).name)
+            result = load_transcriber(model).transcribe(str(wav_path))
+            return result["text"].strip(), "cactus-whistle"
         except Exception as e:
             return None, "stt failed: %s" % e
 
@@ -426,7 +428,7 @@ def mic_level(seconds=1.0, sr=SR):
     return _sys().input_level(window=min(seconds, 1.0))
 
 
-def transcribe(wav_path, model="tiny"):
+def transcribe(wav_path, model=None):
     return _sys().transcribe(wav_path, model)
 
 

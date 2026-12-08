@@ -227,6 +227,20 @@ wheels = [
 ]
 
 [[package]]
+name = "cactus-compute"
+version = "4.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "huggingface-hub" },
+    { name = "pillow" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0f/4b/99c77fa2b36396d157e21070abf7e30f4ba3739690402d5163dafcd8da52/cactus_compute-4.3.1.tar.gz", hash = "sha256:381446d3ffd403fc806c55d4d48a1d5ddd068ee4efe2ff58e13a12217085b3a0", size = 202127, upload-time = "2026-11-29T23:07:10.326Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/5d/642939c980edc75754c14cb2d1de8a6310cb0f86d98079b8bb96ec31f79d/cactus_compute-4.3.1-py3-none-any.whl", hash = "sha256:024b00f3e62c6c27f16d07752b509a1afca531cf59fcc540d15540fc533468a8", size = 169067, upload-time = "2026-11-29T23:07:09.182Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.7.22"
 source = { registry = "https://pypi.org/simple" }
@@ -1209,6 +1223,7 @@ name = "kate-desktop"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "cactus-compute" },
     { name = "fast-float" },
     { name = "faster-whisper" },
     { name = "networkx" },
@@ -1224,6 +1239,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cactus-compute", specifier = "==4.3.1" },
     { name = "fast-float", directory = "third_party/fast-float" },
     { name = "faster-whisper", specifier = "==1.2.1" },
     { name = "networkx", specifier = "==3.4.2" },

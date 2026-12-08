@@ -1,0 +1,20 @@
+[
+  {
+    "idle_preemption_delay_ms": 0,
+    "speech_inference_wait_ms": 204.6,
+    "speech_window_ready_ms": 438.2,
+    "missed_400ms": true
+  },
+  {
+    "idle_preemption_delay_ms": 100,
+    "speech_inference_wait_ms": 98.9,
+    "speech_window_ready_ms": 341.3,
+    "missed_400ms": false
+  },
+  {
+    "idle_preemption_delay_ms": 200,
+    "speech_inference_wait_ms": 57.5,
+    "speech_window_ready_ms": 287.3,
+    "missed_400ms": false
+  }
+]

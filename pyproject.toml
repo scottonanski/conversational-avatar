@@ -7,6 +7,7 @@ dependencies = [
     "PySide6==6.12.1",
     "sounddevice==0.5.6",
     "faster-whisper==1.2.1",
+    "cactus-compute==4.3.1",
     "networkx==3.4.2",
     "rich==15.0.0",
     "python-dotenv==1.2.4",

@@ -1,0 +1,14 @@
+{
+  "ts": "2026-12-08T01:01:47.816281+00:00",
+  "label": "whisper-cpu-gpu-libraries",
+  "cwd": "/home/scott/Development/conversational-avatar",
+  "argv": [
+    ".venv/bin/python",
+    "/tmp/kate-whisper-bench.py"
+  ],
+  "exit_code": 0,
+  "timed_out": false,
+  "duration_ms": 2228,
+  "stdout_tail": "{\"device\": \"cpu\", \"seconds\": [0.2607837070027017, 0.24923957999999402, 0.24286979099997552, 0.25434782299998915], \"text\": \"I thought we'd lost the blue box, but here it is safe and sound.\"}\n{\"device\": \"cuda\", \"seconds\": [0.2766490630019689, 0.08320736599853262, 0.08595450500070001, 0.08107349000056274], \"text\": \"I thought we'd lost the blue box, but here it is safe and sound.\"}",
+  "stderr_tail": ""
+}

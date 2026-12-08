@@ -41,7 +41,7 @@ class StatefulFLOAT(FLOAT):
     _motion_chunks = None
 
     @torch.no_grad()
-    def sample(self, data, a_cfg_scale=1.0, r_cfg_scale=1.0, e_cfg_scale=1.0,
+    def sample(self, data, a_cfg_scale=10.0, r_cfg_scale=1.0, e_cfg_scale=10.0,
                emo=None, nfe=10, seed=None, seeds=None, s_r=None):
         rank = getattr(self.opt, "rank", 0)
         device = f"cuda:{rank}" if torch.cuda.is_available() else "cpu"

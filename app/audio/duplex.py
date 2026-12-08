@@ -4,6 +4,7 @@ import logging
 import os
 import subprocess
 import time
+from app.config import settings
 
 
 def _pulse(*args):
@@ -17,11 +18,12 @@ class EchoRoute:
         self.sink = f"avatar_speaker_{os.getpid()}"
 
     def open(self):
-        source = os.getenv("AVATAR_MIC_SOURCE") or next(
+        config = settings()["audio"]
+        source = config.get("microphone_source") or next(
             (row["name"] for row in json.loads(_pulse("-f", "json", "list", "sources"))
              if "USB_Condenser_Microphone" in row["name"]), None)
         source = source or _pulse("get-default-source")
-        sink = os.getenv("AVATAR_SPEAKER_SINK") or _pulse("get-default-sink")
+        sink = config.get("speaker_sink") or _pulse("get-default-sink")
         self.module = _pulse(
             "load-module", "module-echo-cancel", f"source_master={source}",
             f"sink_master={sink}", f"source_name={self.source}", f"sink_name={self.sink}",

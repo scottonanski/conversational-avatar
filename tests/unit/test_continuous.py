@@ -91,10 +91,10 @@ class HandsFree(TestCase):
         self.assertFalse(overrun)
         np.testing.assert_array_equal(tail, [2] * 3)
 
-    @skipUnless((app.BASE / "models/whisper/tiny/model.bin").is_file() and
+    @skipUnless((app.BASE / "models/whistle/whistle.cact").is_file() and
                 (app.BASE / "third_party/audio.cpp/audiocpp_server").is_file(),
                 "run setup.sh to install the local speech engines")
-    @patch.dict(os.environ, {"CHAT_BACKEND": "echo"})
+    @patch.dict(os.environ, {"KATE_LAUNCH_BACKEND": "echo"})
     def test_live_ring_vad_finalizes_once_and_transcribes_after_playback_guard(self):
         from scipy.signal import resample_poly
 

@@ -38,6 +38,14 @@ class Configuration(TestCase):
             with self.assertRaisesRegex(ValueError, r"\[animation\]\.sampling_steps"):
                 config.load_settings(changed)
 
+    def test_gemini_optional_settings_are_validated(self):
+        with TemporaryDirectory() as directory:
+            changed = Path(directory) / "settings.toml"
+            source = config.SETTINGS_PATH.read_text()
+            changed.write_text(source.replace('# top_p = 0.95', 'top_p = 1.1'))
+            with self.assertRaisesRegex(ValueError, r"\[gemini\]\.top_p"):
+                config.load_settings(changed)
+
 
 class Assets(TestCase):
     def test_complete_verified_partial_is_promoted_without_network(self):

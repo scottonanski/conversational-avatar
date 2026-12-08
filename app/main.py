@@ -2,7 +2,7 @@
 """K.A.T.E. desktop application.
 
 Chat (local Ollama or diagnostic backends) + Visual (resident FLOAT Fast, persistent motion
-state across speaking/listening/thinking) + Audio (mic, faster-whisper,
+state across speaking/listening/thinking) + Audio (mic, Cactus Whistle,
 Kokoro bf_lily, clocked A/V playback). One continuous visual timeline.
 
 Usage:
@@ -46,7 +46,7 @@ sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
 
 from app.chat import ChatSession  # noqa: E402
-from app.config import settings
+from app.config import save_conversation_settings, settings
 
 
 def cpu_pct():
@@ -161,7 +161,7 @@ class Coordinator:
     def ensure_audio(self, in_device=None, out_device=None):
         self.audio = self.A.get_shared()
         route_error = None
-        if (os.getenv("AVATAR_ECHO_CANCEL", str(int(settings()["audio"]["echo_cancellation"]))) == "1"
+        if (settings()["audio"]["echo_cancellation"]
                 and in_device is None and out_device is None and self.audio.echo_route is None):
             from app.audio.duplex import EchoRoute
 
@@ -189,6 +189,29 @@ class Coordinator:
         LOG.log(logging.INFO if output_ok and input_ok else logging.WARNING,
                 "audio devices: %s", self.audio_status)
         return self.audio_status
+
+    def set_conversation(self, backend, model, url=""):
+        with self._lock:
+            if (self.state != "listening" or self._turn is not None or
+                    (self._turn_worker is not None and self._turn_worker.is_alive()) or
+                    (self._warm_worker is not None and self._warm_worker.is_alive())):
+                raise RuntimeError("Please wait until K.A.T.E. has finished starting or speaking.")
+            previous = self.chat
+            save_conversation_settings(backend, model, url=url)
+            current = ChatSession(backend=backend)
+            # The settings dialog selects the configured local Ollama provider,
+            # even if this process was originally launched in cloud mode.
+            current._cloud_model = None
+            if previous.backend != "pmm" and backend != "pmm":
+                current.history = list(previous.history)
+            self.chat = current
+            if previous._ollama_target:
+                if (backend == "ollama" and previous._ollama_target ==
+                        (settings()["ollama"]["url"].rstrip("/"), model.strip())):
+                    current._ollama_target = previous._ollama_target
+                else:
+                    previous.close()
+            self.transcript.append(("sys", f"AI provider: {backend}; model: {model.strip()}"))
 
     def ensure_visual(self):
         if self.vis is None:
@@ -245,7 +268,7 @@ class Coordinator:
             try:
                 self.A.load_transcriber()
             except Exception as exc:
-                LOG.warning("Faster Whisper warm-up failed: %s", exc)
+                LOG.warning("Whistle warm-up failed: %s", exc)
 
     def service_voice(self):
         """Apply audio cancellation and turn admission on the GUI thread."""
@@ -935,6 +958,19 @@ def main_ui():
     testrow.addWidget(testmic)
     testrow.addWidget(testspk)
     side.addLayout(testrow)
+    settings_button = QPushButton("Settings")
+    side.addWidget(settings_button)
+
+    def open_settings():
+        from app.ui.settings_dialog import SettingsDialog
+        config = dict(settings())
+        config["conversation"] = {"backend": co.chat.backend}
+        def apply(backend, model, url):
+            co.set_conversation(backend, model, url)
+            win.setWindowTitle("Her — PMM live (P=clean)" if backend == "pmm" else "Her — live (P=clean)")
+        SettingsDialog(config, apply, win).exec()
+
+    settings_button.clicked.connect(open_settings)
     hands_free = QCheckBox("Hands-free microphone")
     hands_free.setChecked(co.hands_free)
     hands_free.toggled.connect(lambda enabled: setattr(co, "hands_free", enabled))

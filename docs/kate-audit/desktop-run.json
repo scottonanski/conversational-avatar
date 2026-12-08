@@ -1,0 +1,95 @@
+{
+  "recorder_label": "standalone-desktop-endpoint",
+  "summary": {
+    "normal": {
+      "sentences": 1,
+      "reply": "I don't have anything to repeat.",
+      "first_paint_s": 4.864,
+      "painted": 69,
+      "expected": 69,
+      "pcm_samples": 66240,
+      "largest_dac_gap_ms": 0.0
+    },
+    "followup": {
+      "sentences": 2,
+      "reply": "I think there's been a misunderstanding. You're not asking me to do anything with the paper, you're just repeating sentences.",
+      "first_paint_s": 4.315,
+      "painted": 211,
+      "expected": 211,
+      "pcm_samples": 202560,
+      "largest_dac_gap_ms": 0.0
+    },
+    "last_voiced_callback_to_followup_turn_s": 0.6558,
+    "interruption_to_stop_request_ms": 150.5,
+    "estimated_pcm_buffer_after_stop_ms": 54.8,
+    "interrupted_pcm_submitted_over_total": [
+      14848,
+      200640
+    ],
+    "transcribed": "Please bring the bright blue paper then take a breath.",
+    "echo_cancel_capture_samples": 660525,
+    "avatar_rss_mib": 2880,
+    "gpu_mib_at_visual_startup": 4305,
+    "peak_gpu_mib_observed_during_render": 5964,
+    "portaudio_underruns": 0,
+    "kokoro_processes_observed": 1,
+    "motion_paints_by_state": {
+      "listening": 92,
+      "thinking": 337,
+      "rendering": 60,
+      "ready": 3,
+      "speaking": 297
+    },
+    "largest_gap_before_paint_ms": {
+      "listening": 432.4,
+      "thinking": 129.6,
+      "rendering": 48.4,
+      "ready": 47.4,
+      "speaking": 1432.6
+    }
+  },
+  "turns_in_order": [
+    {
+      "dac_s": 4.8564162385009695,
+      "signal_s": 5.084749571834303,
+      "first_paint_s": 4.864150135999807,
+      "slots": 69,
+      "paint_fps": 24.976448989996264,
+      "p95_gap_ms": 42.11377614828962,
+      "max_gap_ms": 43.32717500074068
+    },
+    {
+      "dac_s": 8.386061987002904,
+      "signal_s": 8.668770320336238,
+      "first_paint_s": 8.394159588002367,
+      "slots": 14,
+      "paint_fps": 24.97566774388994,
+      "p95_gap_ms": 44.311193199973786,
+      "max_gap_ms": 45.41231500115828
+    },
+    {
+      "dac_s": 4.308068568498129,
+      "signal_s": 4.545985235164796,
+      "first_paint_s": 4.314798162999068,
+      "slots": 211,
+      "paint_fps": 25.016100612517594,
+      "p95_gap_ms": 44.14726619997963,
+      "max_gap_ms": 47.592614999302896
+    }
+  ],
+  "stage_log": [
+    "turn 4bd193323c544ba0bcaf2008737b86d3 first sentence 2.891s after submitted text",
+    "turn 4bd193323c544ba0bcaf2008737b86d3 sentence 1 synthesized: kokoro/bf_lily 0.99s {'seconds': 2.75, 'peak': 0.4453, 'rms': 0.0628, 'sr': 24000}",
+    "turn 4bd193323c544ba0bcaf2008737b86d3 sentence 1 ready: 69 frames, FLOAT 0.810s, turn 4.694s",
+    "turn d599c48ee9d946bb90f7d8df360803c4 first sentence 2.170s after submitted text",
+    "turn d599c48ee9d946bb90f7d8df360803c4 sentence 1 synthesized: kokoro/bf_lily 3.99s {'seconds': 8.35, 'peak': 0.4543, 'rms': 0.0569, 'sr': 24000}",
+    "turn d599c48ee9d946bb90f7d8df360803c4 sentence 1 ready: 209 frames, FLOAT 2.102s, turn 8.314s",
+    "turn d599c48ee9d946bb90f7d8df360803c4 sentence 2 synthesized: kokoro/bf_lily 2.88s {'seconds': 7.97, 'peak': 0.4446, 'rms': 0.0569, 'sr': 24000}",
+    "turn 3a3e949897484195b95924a711cae9de transcribed in 0.587s (faster-whisper/tiny)",
+    "turn 3a3e949897484195b95924a711cae9de first sentence 1.000s after submitted text",
+    "turn 3a3e949897484195b95924a711cae9de sentence 1 synthesized: kokoro/bf_lily 1.69s {'seconds': 3.1, 'peak': 0.4663, 'rms': 0.0609, 'sr': 24000}",
+    "turn 3a3e949897484195b95924a711cae9de sentence 1 ready: 78 frames, FLOAT 0.892s, turn 4.236s",
+    "turn 3a3e949897484195b95924a711cae9de sentence 2 synthesized: kokoro/bf_lily 1.87s {'seconds': 5.3, 'peak': 0.5383, 'rms': 0.0611, 'sr': 24000}",
+    "turn 3a3e949897484195b95924a711cae9de sentence 2 ready: 133 frames, FLOAT 1.323s, turn 6.537s"
+  ]
+}

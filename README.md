@@ -1,6 +1,6 @@
 # K.A.T.E.
 
-K.A.T.E. is a local desktop avatar. Talk into your microphone or type a message. Whisper transcribes speech, a language model generates the reply, Kokoro speaks it, and StatefulFLOAT animates the portrait while it talks.
+K.A.T.E. is a local desktop avatar. Talk into your microphone or type a message. Cactus Whistle transcribes speech locally on the CPU, a language model generates the reply, Kokoro speaks it, and StatefulFLOAT animates the portrait while it talks.
 
 ![The K.A.T.E. desktop window](docs/kate-desktop.png)
 
@@ -22,7 +22,7 @@ Setup builds Kate's own Python environment, fetches and verifies the speech and 
 ./launch-avatar.sh
 ```
 
-Speak when Kate shows **Listening**, or type a message and press Enter. Use **Stop** to interrupt a reply. To select a different local model, voice or portrait, edit [config/settings.toml](config/settings.toml) and restart Kate. See the [configuration guide](docs/configuration.md).
+Speak when Kate shows **Listening**, or type a message and press Enter. Use **Stop** to interrupt a reply. Use **Settings** to choose an AI provider and model. For voice, portrait, and other options, edit [config/settings.toml](config/settings.toml) and restart Kate. See the [configuration guide](docs/configuration.md).
 
 ## Run one session with Ollama Cloud
 
@@ -32,7 +32,11 @@ Save your [Ollama API key](https://ollama.com/settings/keys) as `OLLAMA_API_KEY=
 ./launch-avatar.sh --ollama-cloud gpt-oss:120b
 ```
 
-This sends conversation text to Ollama Cloud for that session and uses your Ollama account's cloud allowance or credits. Run `./launch-avatar.sh` for the model in `config/settings.toml`.
+This sends conversation text to Ollama Cloud for that session and uses your Ollama account's cloud allowance or credits. Run `./launch-avatar.sh` for the backend in `config/settings.toml`.
+
+## Talk with Google Gemini
+
+Put `GEMINI_API_KEY=your_key` in the Git-ignored `.env` next to the launcher, and set `[conversation] backend = "gemini"` in `config/settings.toml`. Start Kate with `./launch-avatar.sh`. Conversation text and the chat prompt are sent to Google and use your Gemini API quota; speech recognition, voice synthesis, and animation remain local. Choose the model and optional generation settings in `[gemini]` in `config/settings.toml`. To use local Ollama, set `[conversation] backend = "ollama"` and restart.
 
 ## Talk to the Persistent Mind Model
 

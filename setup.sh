@@ -6,7 +6,7 @@ fail() { printf 'Kate setup: %s\n' "$*" >&2; exit 1; }
 doctor_args=(--interactive)
 for arg in "$@"; do
     case "$arg" in
-        --pmm) export CHAT_BACKEND=pmm ;;
+        --pmm) export KATE_LAUNCH_BACKEND=pmm ;;
         --pull-models) doctor_args+=(--pull-models) ;;
         -h|--help) printf 'Usage: ./setup.sh [--pmm] [--pull-models]\n'; exit 0 ;;
         *) fail "unknown option $arg (see ./setup.sh --help)" ;;
@@ -34,4 +34,5 @@ git submodule update --init -- third_party/fast-float
 uv python install "$(cat .python-version)"
 UV_PROJECT_ENVIRONMENT="$PWD/.venv" uv sync --locked
 .venv/bin/python -m scripts.install_assets
+.venv/bin/python -m scripts.install_whistle_engine
 .venv/bin/python -m scripts.doctor "${doctor_args[@]}"

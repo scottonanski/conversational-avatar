@@ -15,12 +15,11 @@ from scripts.install_assets import AUDIO_DIR, asset_errors
 
 def model_target():
     config = settings()
-    backend = os.getenv("CHAT_BACKEND", config["conversation"]["backend"])
+    backend = os.getenv("KATE_LAUNCH_BACKEND", config["conversation"]["backend"])
     if backend == "pmm":
         return ollama_target()
     if backend == "ollama":
-        return (os.getenv("AVATAR_OLLAMA_URL", config["ollama"]["url"]),
-                os.getenv("AVATAR_OLLAMA_MODEL", config["ollama"]["model"]))
+        return config["ollama"]["url"], config["ollama"]["model"]
     return None
 
 
@@ -49,13 +48,13 @@ def model_ready(pull=False, interactive=False):
 def check_runtime(*, verify=False, check_model=True):
     config = settings()
     portrait = ROOT / config["animation"]["portrait"]
-    whisper = ROOT / config["speech_recognition"]["model"]
+    whistle = ROOT / config["speech_recognition"]["model"]
     if not portrait.is_file():
         raise ValueError(f"Portrait missing at {portrait}. Check [animation].portrait in config/settings.toml.")
     if missing := asset_errors(verify=verify):
         raise ValueError("Missing or invalid assets. Run ./setup.sh. Affected paths: " + ", ".join(missing))
-    if not all((whisper / name).is_file() for name in ("config.json", "model.bin", "tokenizer.json")):
-        raise ValueError(f"Whisper model missing at {whisper}. Check [speech_recognition].model or run ./setup.sh.")
+    if not whistle.is_file() or not (ROOT / ".app-data/cactus/libcactus.so").is_file():
+        raise ValueError("Whistle model or native engine missing. Check [speech_recognition].model or run ./setup.sh.")
     if not os.access(AUDIO_DIR / "audiocpp_server", os.X_OK):
         raise ValueError("audio.cpp is not executable. Run ./setup.sh to repair it.")
     if check_model:
@@ -67,7 +66,7 @@ def verify_installation(args):
     import sounddevice
     import torch
     from PySide6 import QtWidgets
-    from faster_whisper import WhisperModel
+    from cactus import Whistle
     from app.animation.stateful_float import StatefulFLOAT
 
     if not torch.cuda.is_available():
