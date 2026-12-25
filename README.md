@@ -3,7 +3,7 @@
 K.A.T.E. is a local photorealistic desktop avatar. Talk into your microphone or type a message:
 
 - **Speech input:** Hands-free Silero VAD with WebRTC echo cancellation and local CPU transcription via Cactus Whistle.
-- **Conversation & vision:** Local **Ollama** (including multimodal vision models like `qwen3.5:4b`), the vendored **Persistent Mind Model (PMM)** runtime, **Google Gemini**, **Ollama Cloud**, or any **OpenAI-compatible** endpoint.
+- **Conversation & persistent mind:** Local **Ollama** (including multimodal vision models like `qwen3.5:4b`), Kate's **Unified Merkle-MemeGraph PMM** (model-agnostic persistent mind with async two-speed cognition), **Google Gemini**, **Ollama Cloud**, or any **OpenAI-compatible** endpoint.
 - **Live facial tracking & webcam eyes (optional):** A CPU-only **Google GNM v4.0** sidecar (`0 MB` GPU VRAM) tracks 729 facial landmarks and 3D head pose and supplies live webcam snapshots to vision-capable models.
 - **Voice & animation:** Local **Kokoro** text-to-speech (`bf_lily`) paired with **StatefulFLOAT** (FP16 AMP, reply-tone + GNM emotion conditioning, and a cached breathing idle loop that keeps idle GPU usage near zero).
 
@@ -36,9 +36,9 @@ Wait until the status line reads **`state: listening`**, then talk naturally or 
 - **Speak hands-free:** Enabled by default (`Hands-free microphone`). With WebRTC echo cancellation active, speaking while Kate talks interrupts her naturally.
 - **`P`:** Switch to clean full-screen portrait mode (hides the chat sidebar).
 - **`ESC`:** Exit full-screen mode, or cancel an in-progress turn.
-- **Settings:** Switch AI provider (`ollama`, `gemini`, `pmm`, `openai_compat`) and model between turns without restarting.
+- **Settings / Mind Inspector:** Switch AI provider (`ollama`, `gemini`, `pmm`, `openai_compat`) and model between turns without restarting (while on PMM, changing models hot-swaps only the transient LLM engine on the same continuous mind). Click **Mind Inspector** in PMM mode to verify cryptographic hashes and inspect Kate's identity lineages, commitments, reflections, and 2nd-order meta-reflections live.
 - **Test mic / Test speaker:** Quick audio level and playback checks in the sidebar.
-- **Telemetry bar:** Shows live CPU, RAM, VRAM, dropped frames, GUI onset latency, and Google GNM webcam status (`GNM: <cue>+cam`, `cam live (no face)`, `off`, `no-venv`, or `no-cam`).
+- **Telemetry bar:** Shows live CPU, RAM, VRAM, dropped frames, GUI onset latency, Google GNM webcam status (`GNM: <cue>+cam`, `cam live (no face)`, `off`, `no-venv`, or `no-cam`), and live Merkle-MemeGraph Mind status (`nodes • adopted traits • open commitments • reflections/meta-reflections • tip hash`) in PMM mode.
 
 For voice, animation, vision, and hardware options, edit [config/settings.toml](config/settings.toml) and restart Kate. See the [configuration guide](docs/configuration.md).
 
@@ -51,7 +51,7 @@ K.A.T.E. can watch your webcam with **Google GNM v4.0** (`GLR_EDGE_XXS`, CPU XNN
 
 **Supported vision backends:**
 - **Local Ollama** (default `qwen3.5:4b`, or `gemma4:e2b-it-qat`) — Kate checks `/api/show` automatically and skips image attachments cleanly if you switch to a text-only model like `llama3.2:latest`.
-- **Persistent Mind Model (`./launch-pmm.sh`)** — Attaches the live snapshot transiently to vision-capable Ollama models (default `qwen3.5:4b`) without storing images in the persistent SQLite ledger.
+- **Persistent Mind Model (`./launch-pmm.sh`)** — Streams turns through Kate's unified Merkle-MemeGraph with live webcam snapshots attached to vision-capable engines (`qwen3.5:4b`, `gemma4:e2b-it-qat`, or `gemini:...`) and records grounded `perception` nodes in the graph without bloating the database with raw images.
 - **Google Gemini** — Sends the live JPEG via `inlineData` alongside your turn.
 
 Because `google-gnm` requires Python 3.12+ while K.A.T.E.'s main environment uses Python 3.10, the GNM tracker runs as an isolated subprocess. If `[vision].gnm_python` is not installed (or `[vision].enabled = false`), K.A.T.E. still runs normally with `GNM: no-venv` or `GNM: off`.
@@ -82,14 +82,21 @@ fps = 6
 
 Configured in `[ollama]` in [config/settings.toml](config/settings.toml). The default uses `qwen3.5:4b` with full GPU offload (`gpu_layers = -1`, `context_size = 2048`), which fits alongside FP16 StatefulFLOAT on a 10 GB GPU. Pull another local model with `ollama pull <model>` and select it in **Settings**.
 
-### Persistent Mind Model (PMM)
+### Persistent Mind Model (Unified Merkle-MemeGraph PMM)
 
 ```bash
 ./setup.sh --pmm
 ./launch-pmm.sh
 ```
 
-[Persistent Mind Model](https://github.com/scottonanski/persistent-mind-model-v1.0) is a vendored cognitive runtime that maintains a persistent SQLite event ledger (`~/.local/state/kate-pmm/experiment.db`) tracking context, identity, experiences, and commitments across sessions. Kate sends your message (plus any live webcam snapshot/GNM cue when using a vision model like `qwen3.5:4b`) to PMM and speaks only the visible dialogue field in short segments. **PMM recorded** confirms the turn was committed to the ledger independently of audio playback.
+[Persistent Mind Model](https://github.com/scottonanski/persistent-mind-model-v1.0) is an artificial machine runtime cognition architecture — not just a chat history store. In K.A.T.E., the language model acts strictly as a swappable **transient engine**, while Kate's **Unified Merkle-MemeGraph** (`pmm/mind/`, persisted in `~/.local/state/kate-pmm/kate_mind.db`) is her **permanent mind**:
+
+- **Ledger and MemeGraph in one verifiable SQLite DAG:** Every node (`user_turn`, `perception`, `assistant_turn`, `concept`, `reflection`, `meta_reflection`, `commitment_*`, `identity_*`) has its own deterministic SHA-256 hash covering its payload, every typed causal parent edge (`replies_to`, `perceived_during`, `reflects_on`, `reinterprets`, `commits_to`, `adopts_identity`, `tagged_concept`), and a linear `prev_hash` spine. Indexed `state_heads` serve Kate's Present Mind Card in under a millisecond without rebuilding the graph per turn.
+- **Asynchronous two-speed cognition:**
+  - **System 1 (Fast Present Voice):** Streams natural spoken replies sentence-by-sentence using only a compact Present Mind Card (adopted identity traits, open self-commitments, recent reflections/meta-reflections, and 2-hop graph associations) plus live webcam/GNM perception.
+  - **System 2 (Async Recursive Cognition):** Runs in the background while idle (yielding the GPU during live speech) to extract real semantic concepts, write 1st-order reflections, manage self-commitments, run automatic **2nd-order meta-reflections** every 3 reflections (reasoning about *why* she has been reasoning that way), and govern multi-turn identity adoption (`identity_proposal` → `identity_anchor` → strictly later-turn `identity_ratify` → `identity_adoption` with `O(depth)` cryptographic lineage verification).
+- **Model-agnostic engine hot-swapping:** Change `[pmm].model` in **Settings** (e.g., `qwen3.5:4b`, `gemma4:e2b-it-qat`, `llama3.2:latest`, or `gemini:gemini-flash-latest`) to swap the reasoning engine live without breaking Kate's continuous mind.
+- **Live Mind Inspector & CLI:** Click **Mind Inspector** in the sidebar (or run `.venv/bin/python -m pmm.mind.inspect`) to verify graph hashes and view Kate's active identity lineages, commitments, reflections, and concepts. To import turns non-destructively from an older `experiment.db`, run `.venv/bin/python -m pmm.mind.inspect --import-legacy ~/.local/state/kate-pmm/experiment.db`. Set `KATE_PMM_LEGACY=1` to use the legacy `oneshot_cli` path.
 
 ### Google Gemini
 
@@ -115,6 +122,7 @@ Configure `url` and `model` under `[openai_compat]` in [config/settings.toml](co
 ./launch-avatar.sh --selftest                      # Quick chat, CPU, and RAM check (no GPU models)
 ./launch-avatar.sh --check-mic                     # List audio devices and measure 1 s mic level
 ./launch-avatar.sh --scripted-turn "Hello Kate"    # Headless E2E render -> runs_live/scripted_turn.mp4
+.venv/bin/python -m pmm.mind.inspect               # Verify Merkle-MemeGraph hashes & inspect Kate's Mind
 .venv/bin/python -m scripts.doctor                 # Verify assets, CUDA, audio.cpp, and Ollama model
 .venv/bin/python -m unittest discover -s tests     # Run unit and release test suites
 ```

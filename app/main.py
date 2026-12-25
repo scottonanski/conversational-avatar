@@ -202,6 +202,11 @@ class Coordinator:
                 raise RuntimeError("Please wait until K.A.T.E. has finished starting or speaking.")
             previous = self.chat
             save_conversation_settings(backend, model, url=url)
+            if previous.backend == "pmm" and backend == "pmm" and previous._mind is not None:
+                from pmm.mind.engine import resolve_mind_engine
+                previous._mind.swap_engine(resolve_mind_engine(model.strip()))
+                self.transcript.append(("sys", f"Mind engine swapped -> {model.strip()} (same Merkle-MemeGraph)"))
+                return
             current = ChatSession(backend=backend)
             # The settings dialog selects the configured local Ollama provider,
             # even if this process was originally launched in cloud mode.
@@ -209,7 +214,9 @@ class Coordinator:
             if previous.backend != "pmm" and backend != "pmm":
                 current.history = list(previous.history)
             self.chat = current
-            if previous._ollama_target:
+            if previous._mind is not None:
+                previous.close()
+            elif previous._ollama_target:
                 if (backend == "ollama" and previous._ollama_target ==
                         (settings()["ollama"]["url"].rstrip("/"), model.strip())):
                     current._ollama_target = previous._ollama_target
@@ -502,10 +509,20 @@ class Coordinator:
                 self.transcript.append(("you", text))
             snap = self.vision.snapshot() if self.vision is not None else None
             user_cue = snap.get("cue") if snap and snap.get("present") else None
-            self.chat.visual_cue = describe_visual_cue_for_llm(snap)
+            cue_desc = describe_visual_cue_for_llm(snap)
+            self.chat.visual_cue = cue_desc
             want_image = self.vision is not None and settings().get("vision", {}).get("send_image", True)
             self.chat.visual_image_path = self.vision.latest_image_path() if want_image else None
             self.chat.visual_image_b64 = self.vision.latest_image_b64() if want_image else None
+            if snap or self.chat.visual_image_b64:
+                self.chat.visual_perception = {
+                    **(snap or {}),
+                    "has_image": bool(self.chat.visual_image_b64),
+                    "summary": cue_desc or ("attentive on webcam" if (snap and snap.get("present")) else "live webcam frame"),
+                    "source": "google_gnm_v4",
+                }
+            else:
+                self.chat.visual_perception = None
             if self.chat.streaming and incremental:
                 self._stream_reply(turn, user_cue=user_cue)
                 return metrics
@@ -990,7 +1007,7 @@ def main_ui():
                 super().keyPressEvent(e)
 
     win = MainWin()
-    win.setWindowTitle("Her — PMM live (P=clean)" if co.chat.backend == "pmm" else "Her — live (P=clean)")
+    win.setWindowTitle("K.A.T.E. — Merkle-PMM live (P=clean)" if co.chat.backend == "pmm" else "K.A.T.E. — live (P=clean)")
     img = FaceLabel("warming up — loading model…", alignment=Qt.AlignmentFlag.AlignCenter)
     img.setObjectName("avatar-face")
     img.setMinimumSize(480, 480)
@@ -1017,8 +1034,12 @@ def main_ui():
     testrow.addWidget(testmic)
     testrow.addWidget(testspk)
     side.addLayout(testrow)
+    ctrl_row = QHBoxLayout()
     settings_button = QPushButton("Settings")
-    side.addWidget(settings_button)
+    mind_button = QPushButton("Mind Inspector")
+    ctrl_row.addWidget(settings_button)
+    ctrl_row.addWidget(mind_button)
+    side.addLayout(ctrl_row)
 
     def open_settings():
         from app.ui.settings_dialog import SettingsDialog
@@ -1026,10 +1047,33 @@ def main_ui():
         config["conversation"] = {"backend": co.chat.backend}
         def apply(backend, model, url):
             co.set_conversation(backend, model, url)
-            win.setWindowTitle("Her — PMM live (P=clean)" if backend == "pmm" else "Her — live (P=clean)")
+            win.setWindowTitle("K.A.T.E. — Merkle-PMM live (P=clean)" if backend == "pmm" else "K.A.T.E. — live (P=clean)")
+            mind_button.setEnabled(backend == "pmm")
         SettingsDialog(config, apply, win).exec()
 
+    def open_mind_inspector():
+        from PySide6.QtWidgets import QDialog
+        dlg = QDialog(win)
+        dlg.setWindowTitle("K.A.T.E. — Merkle-MemeGraph Mind Inspector")
+        dlg.resize(680, 540)
+        vlay = QVBoxLayout(dlg)
+        view = QTextEdit(readOnly=True)
+        view.setStyleSheet("font-family: monospace; font-size: 12px;")
+        view.setPlainText(co.chat.mind_report())
+        vlay.addWidget(view)
+        btn_row = QHBoxLayout()
+        refresh_btn = QPushButton("Verify & Refresh")
+        close_btn = QPushButton("Close")
+        refresh_btn.clicked.connect(lambda: view.setPlainText(co.chat.mind_report()))
+        close_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(refresh_btn)
+        btn_row.addWidget(close_btn)
+        vlay.addLayout(btn_row)
+        dlg.exec()
+
     settings_button.clicked.connect(open_settings)
+    mind_button.clicked.connect(open_mind_inspector)
+    mind_button.setEnabled(co.chat.backend == "pmm")
     hands_free = QCheckBox("Hands-free microphone")
     hands_free.setChecked(co.hands_free)
     hands_free.toggled.connect(lambda enabled: setattr(co, "hands_free", enabled))
@@ -1137,17 +1181,19 @@ def main_ui():
         availability = co.state == "listening"
         label = "hearing you" if co.voice_provisional else mode
         gnm_status = co.vision.status_text() if co.vision is not None else "off"
+        mind_status = co.chat.mind_status()
         status = (availability, label, co._tele, co.dropped,
-                  co.turn_latencies[-1] if co.turn_latencies else None, gnm_status)
+                  co.turn_latencies[-1] if co.turn_latencies else None, gnm_status, mind_status)
         if status != last_status:
             last_status = status
             for control in (send, testspk):
                 control.setEnabled(availability)
             state.setText("state: %s" % label)
             t = co._tele
-            tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s • GNM: %s" % (
+            extra_mind = f" • Mind: {mind_status}" if mind_status else ""
+            tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s • GNM: %s%s" % (
                 t["cpu"], t["ram"], t["vram"], co.dropped,
-                (f"{status[4]:.3f}s" if status[4] is not None else "—"), gnm_status))
+                (f"{status[4]:.3f}s" if status[4] is not None else "—"), gnm_status, extra_mind))
 
     timer.timeout.connect(tick)
     timer.start()

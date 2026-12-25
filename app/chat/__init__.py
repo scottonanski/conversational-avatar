@@ -30,11 +30,40 @@ class ChatSession:
         self.visual_cue = None
         self.visual_image_path = None
         self.visual_image_b64 = None
+        self.visual_perception = None
         self._vision_caps = {}
+        self._mind = None
+        self._pmm_committed_in_generate = False
         if self.system:
             self.history.append({"role": "system", "content": self.system})
 
+    def _ensure_mind(self):
+        if self._mind is None:
+            from pmm.mind.cognition import MerkleMindRuntime
+            self._mind = MerkleMindRuntime()
+        return self._mind
+
+    def mind_status(self):
+        if self.backend != "pmm":
+            return None
+        if self._mind is None:
+            return "ready"
+        return self._mind.status_summary()
+
+    def mind_report(self):
+        if self.backend != "pmm":
+            return "Switch AI provider to PMM (or launch ./launch-pmm.sh) to inspect Kate's Merkle-MemeGraph Mind."
+        from pmm.mind.inspect import format_mind_report
+        return format_mind_report(self._ensure_mind().graph)
+
     def close(self):
+        mind = self._mind
+        self._mind = None
+        if mind is not None:
+            try:
+                mind.close()
+            except Exception as exc:
+                logging.getLogger("her").warning("MerkleMind close failed: %s", exc)
         target = self._ollama_target
         self._ollama_target = None
         if target is None:
@@ -61,6 +90,8 @@ class ChatSession:
 
     @property
     def streaming(self):
+        if self.backend == "pmm":
+            return os.environ.get("KATE_PMM_LEGACY") != "1"
         return self.backend in ("ollama", "gemini")
 
     def _ollama_supports_vision(self, base, model):
@@ -149,12 +180,24 @@ class ChatSession:
             raise RuntimeError(f"Ollama HTTP {exc.code}. {detail}") from exc
 
     def warmup(self):
+        if self.backend == "pmm":
+            if os.environ.get("KATE_PMM_LEGACY") != "1":
+                self._ensure_mind().warmup()
+            return
         if self.backend != "ollama" or self._cloud_model:
             return
         with self._ollama([], warmup=True) as response:
             response.read()
 
     def stream_text(self, user_text, cancel):
+        if self.backend == "pmm":
+            yield from self._ensure_mind().stream_turn(
+                user_text,
+                image_b64=self.visual_image_b64,
+                visual_cue=self.visual_cue,
+                cancel=cancel,
+            )
+            return
         if self.backend == "gemini":
             yield from self._gemini_stream(user_text, cancel)
             return
@@ -272,14 +315,24 @@ class ChatSession:
 
     def generate(self, user_text):
         if self.backend == "pmm":
-            from app.chat.pmm import managed_reply, ollama_target
+            if os.environ.get("KATE_PMM_LEGACY") == "1":
+                from app.chat.pmm import managed_reply, ollama_target
 
-            self._ollama_target = ollama_target()
-            return managed_reply(
+                self._ollama_target = ollama_target()
+                return managed_reply(
+                    user_text,
+                    image_path=self.visual_image_path,
+                    visual_cue=self.visual_cue,
+                )
+            reply = self._ensure_mind().generate_turn(
                 user_text,
-                image_path=self.visual_image_path,
+                image_b64=self.visual_image_b64,
                 visual_cue=self.visual_cue,
+                perception=self.visual_perception,
             )
+            self._pmm_committed_in_generate = True
+            self.visual_perception = None
+            return reply
         if self.streaming:
             import threading
 
@@ -293,6 +346,17 @@ class ChatSession:
 
     def complete(self, user_text, reply, interrupted=False):
         if self.backend == "pmm":
+            if self._pmm_committed_in_generate:
+                self._pmm_committed_in_generate = False
+                return
+            if self._mind is not None and os.environ.get("KATE_PMM_LEGACY") != "1":
+                self._mind.commit_turn(
+                    user_text,
+                    reply or "",
+                    perception=self.visual_perception,
+                    interrupted=interrupted,
+                )
+            self.visual_perception = None
             return
         self.history.extend((
             {"role": "user", "content": user_text},
