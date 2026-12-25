@@ -121,6 +121,7 @@ class MerkleMindRuntime:
         meta_every_n_reflections: int = 3,
         async_cognition: bool = True,
         on_update: Optional[Callable[[Dict[str, Any]], None]] = None,
+        is_interaction_busy: Optional[Callable[[], bool]] = None,
     ) -> None:
         self.graph = graph if graph is not None else MerkleMemeGraph()
         self._owns_graph = graph is None
@@ -128,6 +129,7 @@ class MerkleMindRuntime:
         self.meta_every_n = max(2, int(meta_every_n_reflections))
         self.async_cognition = bool(async_cognition)
         self._on_update = on_update
+        self._is_interaction_busy = is_interaction_busy
 
         self._engine_lock = threading.RLock()
         self._busy_s1 = threading.Event()
@@ -135,6 +137,8 @@ class MerkleMindRuntime:
         self._queue: Queue[Optional[Dict[str, Any]]] = Queue()
         self._reflections_since_meta = 0
         self._cognition_state = "idle"
+        self._status_lock = threading.Lock()
+        self._cached_status = self._compute_status_summary()
         self._worker: Optional[threading.Thread] = None
         if self.async_cognition:
             self._worker = threading.Thread(
@@ -271,6 +275,20 @@ class MerkleMindRuntime:
                 self._process_cognition_job(job)
         return nodes
 
+    def _live_busy(self) -> bool:
+        if self._busy_s1.is_set():
+            return True
+        if self._is_interaction_busy is not None:
+            try:
+                return bool(self._is_interaction_busy())
+            except Exception:
+                return False
+        return False
+
+    def _set_cognition_state(self, state: str) -> None:
+        self._cognition_state = state
+        self._refresh_status_cache()
+
     def _cognition_loop(self) -> None:
         while not self._stop.is_set():
             try:
@@ -281,21 +299,26 @@ class MerkleMindRuntime:
                 self._queue.task_done()
                 break
             try:
-                # Yield GPU cleanly while System 1 is actively streaming a live reply.
-                while self._busy_s1.is_set() and not self._stop.is_set():
+                # Prioritize live user interaction: yield GPU cleanly while System 1,
+                # speech rendering/playback, or live user microphone input is active.
+                while self._live_busy() and not self._stop.is_set():
                     self._stop.wait(0.1)
                 if self._stop.is_set():
                     break
-                # Brief breath so FLOAT finishes rendering the final sentence smoothly.
-                self._stop.wait(0.25)
+                # Brief breath so FLOAT finishes any post-speech transition cleanly.
+                self._stop.wait(0.35)
                 if self._stop.is_set():
                     break
-                self._cognition_state = "reflecting"
+                while self._live_busy() and not self._stop.is_set():
+                    self._stop.wait(0.1)
+                if self._stop.is_set():
+                    break
+                self._set_cognition_state("reflecting")
                 self._process_cognition_job(job)
             except Exception:
                 LOG.exception("MerkleMind System 2 cognition pass failed")
             finally:
-                self._cognition_state = "idle"
+                self._set_cognition_state("idle")
                 self._queue.task_done()
                 self._notify()
 
@@ -440,7 +463,7 @@ class MerkleMindRuntime:
                 "\nPending identity proposals eligible for ratification if confirmed: "
                 + "; ".join(f"{p['token']} ({p['description']})" for p in proposed)
             )
-        self._cognition_state = "meta-reflecting"
+        self._set_cognition_state("meta-reflecting")
         data = eng.complete_json(
             SYSTEM2_META_PROMPT,
             "\n".join(lines),
@@ -477,8 +500,8 @@ class MerkleMindRuntime:
             time.sleep(0.02)
         return self._queue.unfinished_tasks == 0
 
-    def status_summary(self) -> str:
-        s = self.graph.stats()
+    def _compute_status_summary(self, stats: Optional[Dict[str, Any]] = None) -> str:
+        s = stats if stats is not None else self.graph.stats()
         state = f" ({self._cognition_state})" if self._cognition_state != "idle" else ""
         return (
             f"{s['nodes']}n • {s['adopted_identities']}id • "
@@ -486,10 +509,23 @@ class MerkleMindRuntime:
             f"tip {s['tip']}{state}"
         )
 
+    def _refresh_status_cache(self, stats: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        s = stats if stats is not None else self.graph.stats()
+        summary = self._compute_status_summary(s)
+        with self._status_lock:
+            self._cached_status = summary
+        return s
+
+    def status_summary(self) -> str:
+        """O(1) cached status summary — zero SQLite polling on the 8 ms GUI tick."""
+        with self._status_lock:
+            return self._cached_status
+
     def _notify(self) -> None:
+        stats = self._refresh_status_cache()
         if self._on_update is not None:
             try:
-                self._on_update(self.graph.stats())
+                self._on_update(stats)
             except Exception:
                 pass
 

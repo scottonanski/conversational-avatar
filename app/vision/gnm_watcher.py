@@ -101,6 +101,32 @@ class GNMWatcher:
             self._thread.start()
             return True
 
+    def _handle_message(self, data: dict) -> None:
+        status = data.get("status")
+        with self._lock:
+            if status == "ready":
+                self._state = "ready"
+                LOG.info("Google GNM vision ready: %s", data)
+            elif status == "unavailable":
+                self._state = "no-cam"
+                self._latest = None
+                self._latest_ts = 0.0
+                LOG.info("Google GNM vision unavailable: %s", data.get("error"))
+            elif status == "stale":
+                self._state = "stalled"
+                self._latest = None
+                self._latest_ts = 0.0
+                LOG.warning("Google GNM vision stalled (no fresh frames for %ss)", data.get("stale_s"))
+            elif status == "error":
+                self._state = "error"
+                self._latest = None
+                self._latest_ts = 0.0
+                LOG.warning("Google GNM vision error: %s", data.get("error"))
+            elif status == "ok":
+                self._state = "live"
+                self._latest = data
+                self._latest_ts = time.monotonic()
+
     def _reader(self) -> None:
         proc = self._proc
         if proc is None or proc.stdout is None:
@@ -116,21 +142,7 @@ class GNMWatcher:
                     data = json.loads(line[len(PREFIX):])
                 except ValueError:
                     continue
-                status = data.get("status")
-                with self._lock:
-                    if status == "ready":
-                        self._state = "ready"
-                        LOG.info("Google GNM vision ready: %s", data)
-                    elif status == "unavailable":
-                        self._state = "no-cam"
-                        LOG.info("Google GNM vision unavailable: %s", data.get("error"))
-                    elif status == "error":
-                        self._state = "error"
-                        LOG.warning("Google GNM vision error: %s", data.get("error"))
-                    elif status == "ok":
-                        self._state = "live"
-                        self._latest = data
-                        self._latest_ts = time.monotonic()
+                self._handle_message(data)
         except Exception as exc:
             LOG.warning("GNM vision reader stopped: %s", exc)
         finally:
@@ -154,6 +166,8 @@ class GNMWatcher:
 
     def _fresh_snapshot_path(self, max_age_s: float) -> Path | None:
         with self._lock:
+            if self._state in ("stalled", "no-cam", "error"):
+                return None
             path = self._snapshot_path
         if path is None or not path.is_file():
             return None

@@ -45,23 +45,46 @@ BASE = HERE.parents[0]
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
 
-from app.animation.emotion import describe_visual_cue_for_llm, pick_emotion  # noqa: E402
+from app.animation.emotion import EmotionController, describe_visual_cue_for_llm, pick_emotion  # noqa: E402
+from app.animation.idle_bank import IDLE_CLIP_SPECS, IdleClip, IdleMotionBank  # noqa: E402
 from app.chat import ChatSession  # noqa: E402
 from app.config import save_conversation_settings, settings
 
 
+def _read_proc_stat():
+    with open("/proc/stat") as stat:
+        v = list(map(int, stat.readline().split()[1:]))
+    return v[3] + v[4], sum(v)
+
+
 def cpu_pct():
-    def rd():
-        with open("/proc/stat") as stat:
-            v = list(map(int, stat.readline().split()[1:]))
-        return v[3] + v[4], sum(v)
     try:
-        i0, t0 = rd()
+        i0, t0 = _read_proc_stat()
         time.sleep(0.2)
-        i1, t1 = rd()
+        i1, t1 = _read_proc_stat()
         return round(100 * (1 - (i1 - i0) / max(1, t1 - t0)), 1)
     except Exception:
         return -1.0
+
+
+class _CpuSampler:
+    """Non-blocking /proc/stat CPU sampler computing delta between periodic polls."""
+
+    def __init__(self):
+        self._prev = None
+
+    def sample(self):
+        try:
+            cur = _read_proc_stat()
+            prev = self._prev
+            self._prev = cur
+            if prev is None:
+                return 0.0
+            di = cur[0] - prev[0]
+            dt = max(1, cur[1] - prev[1])
+            return round(100.0 * (1.0 - di / dt), 1)
+        except Exception:
+            return -1.0
 
 
 def rss_mb():
@@ -76,6 +99,13 @@ def rss_mb():
 
 
 def vram_mb():
+    try:
+        import torch
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            free_b, total_b = torch.cuda.mem_get_info()
+            return int((total_b - free_b) // (1024 * 1024))
+    except Exception:
+        pass
     try:
         o = subprocess.run(["nvidia-smi", "--query-gpu=memory.used",
                             "--format=csv,noheader,nounits"], capture_output=True,
@@ -157,10 +187,21 @@ class Coordinator:
         self._idle_next = None
         self._idle_cached = False
         self._idle_next_cached = False
+        self._idle_bank = IdleMotionBank()
+        self.emotion = EmotionController()
+        self._last_interaction_mono = time.monotonic()
+        self.chat._mind_busy_cb = self._is_live_interaction_busy
         self._candidate = None
         self._painted = None
         self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
         self._last_idx = -1
+
+    def _is_live_interaction_busy(self):
+        return (
+            self.voice_provisional
+            or self.state != "listening"
+            or (time.monotonic() - self._last_interaction_mono) < 1.2
+        )
 
     def ensure_audio(self, in_device=None, out_device=None):
         self.audio = self.A.get_shared()
@@ -208,6 +249,7 @@ class Coordinator:
                 self.transcript.append(("sys", f"Mind engine swapped -> {model.strip()} (same Merkle-MemeGraph)"))
                 return
             current = ChatSession(backend=backend)
+            current._mind_busy_cb = self._is_live_interaction_busy
             # The settings dialog selects the configured local Ollama provider,
             # even if this process was originally launched in cloud mode.
             current._cloud_model = None
@@ -254,8 +296,9 @@ class Coordinator:
                         self.transcript.append(("sys", str(exc)))
 
         def sample():
+            cpu_sampler = _CpuSampler()
             while not self._stop.is_set():
-                self._tele = {"cpu": cpu_pct(), "ram": rss_mb(),
+                self._tele = {"cpu": cpu_sampler.sample(), "ram": rss_mb(),
                               "vram": (self.vis.vram_peak if self.vis else 0) or vram_mb()}
                 self._stop.wait(1)
 
@@ -385,59 +428,140 @@ class Coordinator:
         self._idle_next = None
         self._idle_cached = False
         self._idle_next_cached = False
+        self._idle_bank.reset_playback()
 
     def _hold_painted(self):
         self._candidate = self._painted
         return self._painted[0] if self._painted is not None else None
 
+    def _render_visual(self, wav, *, limit, cancel, emo, carry, track_motion=True,
+                       seed=15, e_cfg_scale=None, prev_emo=None, loop_target_tail=None,
+                       on_frames=None, on_track_ready=None):
+        """Invoke vis.render_frames while staying compatible with minimal test stubs."""
+        kwargs = {"limit": limit, "cancel": cancel, "emo": emo, "carry": carry, "track_motion": track_motion}
+        extra = {}
+        if seed != 15:
+            extra["seed"] = seed
+        if e_cfg_scale is not None:
+            extra["e_cfg_scale"] = e_cfg_scale
+        if prev_emo is not None:
+            extra["prev_emo"] = prev_emo
+        if loop_target_tail is not None:
+            extra["loop_target_tail"] = loop_target_tail
+        if on_frames is not None:
+            extra["on_frames"] = on_frames
+        if on_track_ready is not None:
+            extra["on_track_ready"] = on_track_ready
+        if extra:
+            import inspect
+            try:
+                sig = inspect.signature(self.vis.render_frames)
+                has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                for k, v in extra.items():
+                    if has_var_kw or k in sig.parameters:
+                        kwargs[k] = v
+            except (TypeError, ValueError):
+                pass
+        return self.vis.render_frames(wav, **kwargs)
+
     def listen_loop(self, stop):
         import soundfile as sf
         import numpy as np
+        import torch
 
         cached_mode = bool(settings()["animation"].get("cached_idle", True))
-        idle_frames_n = 50 if cached_mode else 25
         with TemporaryDirectory() as directory:
-            wav = Path(directory) / "listening.wav"
-            sf.write(wav, np.zeros(idle_frames_n * 640, np.float32), 16000)
+            wav_cache: dict[int, Path] = {}
+
+            def silence_wav(n_frames: int) -> Path:
+                p = wav_cache.get(n_frames)
+                if p is None:
+                    p = Path(directory) / f"listening_{n_frames}.wav"
+                    sf.write(p, np.zeros(n_frames * 640, np.float32), 16000)
+                    wav_cache[n_frames] = p
+                return p
+
             while not (stop.is_set() or self._stop.is_set()):
+                job = None
                 with self._lock:
                     turn = self._turn
                     after_speech = (self.state == "speaking" and turn is not None and turn.finished and
                                     turn.parts and not turn.idle_prefetched)
-                    if after_speech:
-                        cancel = self._idle_cancel = threading.Event()
-                        _, _, idle_frames, track = turn.parts[-1]
-                        carry = track.at(len(idle_frames) - 1)
-                        turn.idle_prefetched = True
-                    elif cached_mode:
-                        # Render one smooth breathing loop once at idle entry, then ping-pong
-                        # in RAM so the GPU stays completely free for Ollama and speech.
-                        if self.state == "listening" and not self._sil_seq and self._idle_next is None:
+                    if cached_mode:
+                        if after_speech:
                             cancel = self._idle_cancel = threading.Event()
-                            carry = self._painted_carry()
+                            _, _, idle_frames, track = turn.parts[-1]
+                            carry = track.at(len(idle_frames) - 1) if track is not None else self._painted_carry()
+                            turn.idle_prefetched = True
+                            hub = self._idle_bank.hub_carry
+                            job = ("bridge", 25, 15, carry, hub["prev_x"] if hub is not None else None, None)
+                        elif self.state == "listening" and self._idle_bank.hub_carry is None:
+                            # Fast 15-frame calm settle establishes the shared neutral hub anchor.
+                            cancel = self._idle_cancel = threading.Event()
+                            job = ("hub", 15, 15, self._painted_carry(), None, None)
+                        elif self.state == "listening":
+                            spec = self._idle_bank.next_missing_spec()
+                            if spec is not None:
+                                cancel = self._idle_cancel = threading.Event()
+                                hub = self._idle_bank.hub_carry
+                                job = ("clip", spec[2], spec[3], hub, hub["prev_x"], spec)
+                            else:
+                                cancel = None
                         else:
                             cancel = None
-                    elif self.state in ("listening", "thinking") and self._idle_next is None:
-                        cancel = self._idle_cancel = threading.Event()
-                        if self._idle_track is not None:
-                            carry = self._idle_track.at(len(self._sil_seq) - 1)
-                        else:
-                            carry = self._painted_carry()
                     else:
-                        cancel = None
-                if cancel is None:
-                    stop.wait(0.05 if cached_mode else 0.01)
+                        if after_speech:
+                            cancel = self._idle_cancel = threading.Event()
+                            _, _, idle_frames, track = turn.parts[-1]
+                            carry = track.at(len(idle_frames) - 1)
+                            turn.idle_prefetched = True
+                            job = ("legacy", 25, 15, carry, None, None)
+                        elif self.state in ("listening", "thinking") and self._idle_next is None:
+                            cancel = self._idle_cancel = threading.Event()
+                            carry = (self._idle_track.at(len(self._sil_seq) - 1)
+                                     if self._idle_track is not None else self._painted_carry())
+                            job = ("legacy", 25, 15, carry, None, None)
+                        else:
+                            cancel = None
+                if cancel is None or job is None:
+                    stop.wait(0.08 if cached_mode else 0.01)
                     continue
+                kind, n_frames, seed, carry, target_tail, spec = job
                 try:
-                    frames, _, _, track = self.vis.render_frames(
-                        wav, limit=idle_frames_n, cancel=cancel, emo="neutral",
-                        carry=carry, track_motion=True)
-                    if len(frames) != idle_frames_n:
+                    if spec is not None:
+                        emo_arg = torch.tensor(spec[4], dtype=torch.float32)
+                        e_cfg = spec[5]
+                    else:
+                        emo_arg = "neutral"
+                        e_cfg = 0.90
+                    frames, _, _, track = self._render_visual(
+                        silence_wav(n_frames),
+                        limit=n_frames,
+                        cancel=cancel,
+                        emo=emo_arg,
+                        seed=seed,
+                        e_cfg_scale=e_cfg,
+                        carry=carry,
+                        track_motion=True,
+                        loop_target_tail=target_tail,
+                    )
+                    if len(frames) != n_frames:
                         raise RuntimeError("listening render returned %d frames" % len(frames))
                     with self._lock:
                         if not cancel.is_set() and not stop.is_set():
-                            self._idle_next = (frames, track)
-                            self._idle_next_cached = cached_mode
+                            if kind == "hub":
+                                if track is not None:
+                                    self._idle_bank.set_hub_carry(track.at(n_frames - 1))
+                                self._idle_bank.queue_bridge(IdleClip("hub_settle", "bridge", frames, track))
+                            elif kind == "bridge":
+                                if self._idle_bank.hub_carry is None and track is not None:
+                                    self._idle_bank.set_hub_carry(track.at(n_frames - 1))
+                                self._idle_bank.queue_bridge(IdleClip("speech_return", "bridge", frames, track))
+                            elif kind == "clip" and spec is not None:
+                                self._idle_bank.add_clip(IdleClip(spec[0], spec[1], frames, track))
+                            else:
+                                self._idle_next = (frames, track)
+                                self._idle_next_cached = False
                 except CancelledError:
                     pass
                 except Exception:
@@ -451,6 +575,7 @@ class Coordinator:
         if (self._stop.is_set() or self.state != "listening" or self._turn is not None
                 or (self._turn_worker is not None and self._turn_worker.is_alive())):
             return None
+        self._last_interaction_mono = time.monotonic()
         self._turn = Turn(TemporaryDirectory(prefix="turn_", dir=self.runs))
         self.state = "thinking"
         return self._turn
@@ -556,10 +681,16 @@ class Coordinator:
             expected = self.A.expected_video_frames(wav)
             carry = self._start_speech_render(turn)
             emo_mode = settings()["animation"].get("emotion_mode", "tone_gnm")
-            emo = pick_emotion(reply, user_cue, mode=emo_mode)
-            metrics["emotion"] = emo
-            frames, first, wall, track = self.vis.render_frames(
-                wav, limit=expected, cancel=turn.cancel, emo=emo, carry=carry, track_motion=True)
+            base_e_cfg = float(settings()["animation"].get("e_cfg_scale", 1.2))
+            plan = self.emotion.plan_speech(
+                reply, user_text=turn.text, user_cue=user_cue, mode=emo_mode, base_e_cfg=base_e_cfg
+            )
+            metrics["emotion"] = plan.label
+            frames, first, wall, track = self._render_visual(
+                wav, limit=expected, cancel=turn.cancel, emo=plan.as_float_input(),
+                prev_emo=plan.prev_as_tensor(), e_cfg_scale=plan.e_cfg_scale,
+                carry=carry, track_motion=True,
+            )
             if not frames or len(frames) != expected:
                 raise RuntimeError("rendered %d frames, expected %d" % (len(frames), expected))
             with self._lock:
@@ -597,9 +728,9 @@ class Coordinator:
             if self._idle_cancel is not None:
                 self._idle_cancel.set()
             self.state = "rendering"
-            if self._idle_cached:
-                # Cached breathing idle loop: launch playback immediately once
-                # the first speech clip renders, carrying motion from the last painted frame.
+            if self._idle_cached or self._idle_bank.has_any:
+                # Cached forward-only idle bank: launch playback immediately once the
+                # first speech prebuffer is ready, carrying exact motion from the last painted frame.
                 self._idle_next = None
                 self._idle_next_cached = False
                 turn.idle_bridge_frame = None
@@ -683,24 +814,75 @@ class Coordinator:
                     raise RuntimeError("response exceeds the playback limit")
                 sf.write(wav, pcm, sr)
                 count = len(pcm) // (sr // 25)
-                if not turn.parts:
+                is_first_part = not turn.parts
+                if is_first_part:
                     carry = self._start_speech_render(turn, speech_frames=count)
-                emo_mode = settings()["animation"].get("emotion_mode", "tone_gnm")
+                anim_cfg = settings()["animation"]
+                emo_mode = anim_cfg.get("emotion_mode", "tone_gnm")
+                base_e_cfg = float(anim_cfg.get("e_cfg_scale", 1.2))
                 live_cue = (self.vision.cue() if self.vision is not None else None) or user_cue
-                emo = pick_emotion(sentence, live_cue, mode=emo_mode)
-                frames, _, wall, track = self.vis.render_frames(
-                    wav, limit=count, cancel=turn.cancel, emo=emo, carry=carry, track_motion=True)
+                plan = self.emotion.plan_speech(
+                    sentence, user_text=turn.text, user_cue=live_cue, mode=emo_mode, base_e_cfg=base_e_cfg
+                )
+
+                # Incremental streaming delivery on part 0: start playback safely once the
+                # first 8 decoded frames (320 ms headroom; GPU decodes at ~5x real-time) arrive
+                # instead of waiting for the entire sentence to finish rendering.
+                prebuffer = min(count, 8)
+                live_frames: list = []
+                live_track_ref: list = [None]
+                stream_started = False
+
+                def _on_track_ready(live_track):
+                    live_track_ref[0] = live_track
+
+                def _on_part0_frames(_idx, batch):
+                    nonlocal stream_started
+                    with self._lock:
+                        if self._turn is not turn or turn.cancel.is_set() or self._stop.is_set():
+                            return
+                        live_frames.extend(batch)
+                        if stream_started and turn.queued_parts >= 1:
+                            turn.frames.extend(batch)
+                        elif not stream_started and len(live_frames) >= prebuffer:
+                            stream_started = True
+                            turn.parts.append((sentence, pcm, live_frames, live_track_ref[0]))
+                            turn.wav = wav
+                            self.state = "ready"
+
+                frames, ttff, wall, track = self._render_visual(
+                    wav,
+                    limit=count,
+                    cancel=turn.cancel,
+                    emo=plan.as_float_input(),
+                    prev_emo=plan.prev_as_tensor(),
+                    e_cfg_scale=plan.e_cfg_scale,
+                    carry=carry,
+                    track_motion=True,
+                    on_frames=_on_part0_frames if is_first_part else None,
+                    on_track_ready=_on_track_ready if is_first_part else None,
+                )
                 if len(frames) != count:
                     raise RuntimeError(f"rendered {len(frames)} frames, expected {count}")
-                carry = track.at(count - 1)
+                carry = track.at(count - 1) if track is not None else None
                 with self._lock:
                     self._require_active(turn)
-                    turn.parts.append((sentence, pcm, frames, track))
-                    if len(turn.parts) == 1:
-                        turn.wav = wav
-                        self.state = "ready"
-                LOG.info("turn %s sentence %d ready: %d frames, emo=%s, FLOAT %.3fs, turn %.3fs",
-                         turn.id, len(turn.parts), count, emo, wall, time.perf_counter() - turn.start)
+                    if is_first_part and stream_started:
+                        # Sync any remaining frames (if callback didn't push tail) and attach final track.
+                        already = len(live_frames)
+                        if already < len(frames):
+                            tail = frames[already:]
+                            live_frames.extend(tail)
+                            if turn.queued_parts >= 1:
+                                turn.frames.extend(tail)
+                        turn.parts[0] = (sentence, pcm, live_frames, track)
+                    else:
+                        turn.parts.append((sentence, pcm, frames, track))
+                        if len(turn.parts) == 1:
+                            turn.wav = wav
+                            self.state = "ready"
+                LOG.info("turn %s sentence %d ready: %d frames, emo=%s, ttff=%.3fs, FLOAT %.3fs, turn %.3fs",
+                         turn.id, len(turn.parts), count, plan.label, ttff, wall, time.perf_counter() - turn.start)
         except CancelledError:
             raise
         except Exception as exc:
@@ -760,6 +942,7 @@ class Coordinator:
             if turn.wav is not None and not (self._turn_worker and self._turn_worker.is_alive()):
                 turn.files.cleanup()
             self._last_idx = -1
+            self._last_interaction_mono = time.monotonic()
             self.state = "listening"
 
     def shutdown(self, timeout=30.0):
@@ -850,6 +1033,7 @@ class Coordinator:
                     turn.files.cleanup()
                     if self.audio.echo_route is None:
                         self._capture_resume = time.monotonic() + 0.3
+                    self._last_interaction_mono = time.monotonic()
                     self.state = "listening"
                     self._last_idx = -1
                     return self._hold_painted(), "speaking-tail", 0.0
@@ -893,6 +1077,18 @@ class Coordinator:
                     frame = self._sil_seq[i]
                     self._candidate = (frame, self._idle_track, i)
                     return frame, self.state, 0.0
+                if self._idle_bank.has_any:
+                    live_cue = self.vision.cue() if self.vision is not None else None
+                    picked = self._idle_bank.frame_at(
+                        slot,
+                        state=self.state,
+                        user_cue=live_cue,
+                        hearing_user=self.voice_provisional,
+                    )
+                    if picked is not None:
+                        frame, track, local = picked
+                        self._candidate = (frame, track, local)
+                        return frame, self.state, 0.0
             return self._hold_painted(), self.state, 0.0
 
 

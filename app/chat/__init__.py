@@ -33,6 +33,7 @@ class ChatSession:
         self.visual_perception = None
         self._vision_caps = {}
         self._mind = None
+        self._mind_busy_cb = None
         self._pmm_committed_in_generate = False
         if self.system:
             self.history.append({"role": "system", "content": self.system})
@@ -40,7 +41,7 @@ class ChatSession:
     def _ensure_mind(self):
         if self._mind is None:
             from pmm.mind.cognition import MerkleMindRuntime
-            self._mind = MerkleMindRuntime()
+            self._mind = MerkleMindRuntime(is_interaction_busy=self._mind_busy_cb)
         return self._mind
 
     def mind_status(self):
@@ -295,10 +296,10 @@ class ChatSession:
             # carry useful speech. Later segments retain sentence context.
             boundaries = r'[.!?]["”]?(?=\s)'
             if first_segment:
-                boundaries = r'[.!?,;:]["”]?(?=\s)'
+                boundaries = r'(?:[.!?,;:]["”]?|—)(?=\s)'
             for boundary in re.finditer(boundaries, pending):
                 text = pending[:boundary.end()].strip()
-                ends_clause = text.rstrip('"”')[-1] in ",;:"
+                ends_clause = text.rstrip('"”')[-1] in ",;:—"
                 if first_segment:
                     minimum_words = 4 if ends_clause else 3
                 else:

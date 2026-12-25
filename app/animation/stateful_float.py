@@ -39,6 +39,29 @@ class StatefulFLOAT(FLOAT):
     _carry_state = None
     _last_tails = None
     _motion_chunks = None
+    _ref_cache_key = None
+    _ref_enc_cache = None
+    _prev_emo_vec = None
+    _loop_target_tail = None
+
+    @torch.no_grad()
+    def encode_image_into_latent(self, s):
+        key = self._ref_cache_key
+        if key is not None:
+            try:
+                amp_on = torch.is_autocast_enabled("cuda")
+                amp_dtype = torch.get_autocast_dtype("cuda") if amp_on else None
+            except TypeError:
+                amp_on = torch.is_autocast_enabled()
+                amp_dtype = None
+            full_key = (key, str(s.device), str(amp_dtype))
+            cached = self._ref_enc_cache
+            if cached is not None and cached[0] == full_key:
+                return cached[1]
+            res = super().encode_image_into_latent(s)
+            self._ref_enc_cache = (full_key, res)
+            return res
+        return super().encode_image_into_latent(s)
 
     @torch.no_grad()
     def sample(self, data, a_cfg_scale=10.0, r_cfg_scale=1.0, e_cfg_scale=10.0,
@@ -132,6 +155,37 @@ class StatefulFLOAT(FLOAT):
                 we_ready = we_ready.expand(B, -1, -1)
             _null_we = torch.zeros_like(we_ready)
             _emotion_cat = torch.cat([_null_we, we_ready, _null_we], dim=0)
+
+        # Optional smooth per-frame emotion transition on chunk 0 (prev_emo -> target we)
+        prev_emo_vec = self._prev_emo_vec
+        self._prev_emo_vec = None
+        _we_chunk0 = None
+        _emotion_cat_chunk0 = None
+        if prev_emo_vec is not None and isinstance(we, torch.Tensor) and we.shape[1] == 1:
+            pwe = prev_emo_vec.to(device=device, dtype=we.dtype)
+            if pwe.ndim == 1:
+                pwe = pwe.unsqueeze(0).unsqueeze(1)
+            elif pwe.ndim == 2:
+                pwe = pwe.unsqueeze(1)
+            if pwe.shape[0] != B and pwe.shape[0] == 1:
+                pwe = pwe.expand(B, -1, -1)
+            if pwe.shape == we.shape:
+                total_len = self.num_prev_frames + self.num_frames_for_clip
+                ramp_frames = min(14, self.num_frames_for_clip)
+                u = torch.linspace(0.0, 1.0, ramp_frames, device=device, dtype=we.dtype)
+                alpha = 0.5 * (1.0 - torch.cos(math.pi * u))
+                alpha = alpha.view(1, ramp_frames, 1)
+                ramp_part = (1.0 - alpha) * pwe + alpha * we
+                prev_part = pwe.expand(B, self.num_prev_frames, -1)
+                tail_len = self.num_frames_for_clip - ramp_frames
+                tail_part = we.expand(B, tail_len, -1)
+                _we_chunk0 = torch.cat([prev_part, ramp_part, tail_part], dim=1)  # (B, 60, 7)
+                if _cfg_active:
+                    null_c0 = torch.zeros_like(_we_chunk0)
+                    _emotion_cat_chunk0 = torch.cat([null_c0, _we_chunk0, null_c0], dim=0)
+
+        loop_target_tail = self._loop_target_tail
+        self._loop_target_tail = None
         noise_gens = None
         if seeds is not None:
             if len(seeds) != B:
@@ -199,11 +253,14 @@ class StatefulFLOAT(FLOAT):
                 _prev_x_cat = torch.cat([prev_x_t, prev_x_t, prev_x_t], dim=0)
                 _prev_wa_cat = torch.cat([prev_wa_t, prev_wa_t, prev_wa_t], dim=0)
 
-            def sample_chunk(tt, zt, _ac=_audio_cat, _rc=_ref_cat, _ec=_emotion_cat,
+            we_step = _we_chunk0 if (t == 0 and _we_chunk0 is not None) else we
+            ec_step = _emotion_cat_chunk0 if (t == 0 and _emotion_cat_chunk0 is not None) else _emotion_cat
+
+            def sample_chunk(tt, zt, _ac=_audio_cat, _rc=_ref_cat, _ec=ec_step,
                               _pxc=_prev_x_cat, _pwc=_prev_wa_cat, _wa=wa_t,
-                              _px=prev_x_t, _pwa=prev_wa_t):
+                              _px=prev_x_t, _pwa=prev_wa_t, _we=we_step):
                 out = self.fmt.forward_with_cfv(
-                    t=tt.unsqueeze(0), x=zt, wa=_wa, wr=r_s, we=we,
+                    t=tt.unsqueeze(0), x=zt, wa=_wa, wr=r_s, we=_we,
                     prev_x=_px, prev_wa=_pwa, a_cfg_scale=a_cfg_scale,
                     r_cfg_scale=r_cfg_scale, e_cfg_scale=e_cfg_scale,
                     _audio_cat=_ac, _ref_cat=_rc, _emotion_cat=_ec,
@@ -232,6 +289,29 @@ class StatefulFLOAT(FLOAT):
                         continue
                     pred = prev_seam_tail[:, -1] + (j + 1) * vel
                     sample_t_trim[:, j] = (1.0 - w) * sample_t_trim[:, j] + w * pred
+            # Optional latent-space forward loop closure onto a calm hub tail on the final chunk.
+            # Smoothly converges position and velocity in FLOAT's native 512-D motion space BEFORE
+            # StyleGAN2 decoding so idle clips loop 100% forward with zero pixel ghosting or snaps.
+            if loop_target_tail is not None and decoded_length >= T:
+                tgt = loop_target_tail.to(device=sample_t_trim.device, dtype=sample_t_trim.dtype)
+                if tgt.ndim == 2:
+                    tgt = tgt.unsqueeze(0)
+                if tgt.shape[0] == 1 and B > 1:
+                    tgt = tgt.expand(B, -1, -1)
+                tail_len = tgt.shape[1]
+                blend_len = min(samples_len, max(tail_len + 6, 16))
+                if blend_len >= 4:
+                    sample_t_trim = sample_t_trim.clone()
+                    start_idx = samples_len - blend_len
+                    # Extend target gently across the pre-tail ramp using its first frame.
+                    pre_len = blend_len - min(tail_len, blend_len)
+                    if pre_len > 0:
+                        tgt_full = torch.cat([tgt[:, :1].expand(B, pre_len, -1), tgt[:, -min(tail_len, blend_len):]], dim=1)
+                    else:
+                        tgt_full = tgt[:, -blend_len:]
+                    u = torch.linspace(0.0, 1.0, blend_len, device=sample_t_trim.device, dtype=sample_t_trim.dtype)
+                    w = (0.5 * (1.0 - torch.cos(math.pi * u))).view(1, blend_len, 1)
+                    sample_t_trim[:, start_idx:] = (1.0 - w) * sample_t_trim[:, start_idx:] + w * tgt_full
             # ---- [STATE] roll actual generated frames; exact shapes always ----
             # wa_t is this chunk's window; [:samples_len] keeps only the
             # EMITTED frames so motion and audio history stay aligned even

@@ -96,10 +96,45 @@ class VisualEngine:
         self.lock = threading.Lock()
         self.vram_peak = 0
         self.dropped = 0
+        self._portrait_cache_sig = None
+        self._fa_offloaded = False
+
+    def _release_idle_face_alignment(self) -> None:
+        """Free face_alignment's CUDA weights once the portrait crop is cached (~200 MB VRAM saved)."""
+        if getattr(self, "_fa_offloaded", False):
+            return
+        dp = getattr(self.agent, "data_processor", None)
+        if dp is None or not getattr(dp, "_ref_image_cache", None):
+            return
+        fa = getattr(dp, "fa", None)
+        if fa is None:
+            self._fa_offloaded = True
+            return
+        try:
+            import torch
+            for attr in ("face_alignment_net", "depth_prediciton_net"):
+                mod = getattr(fa, attr, None)
+                if mod is not None and hasattr(mod, "to"):
+                    mod.to("cpu")
+            det = getattr(fa, "face_detector", None)
+            det_net = getattr(det, "face_detector", None)
+            if det_net is not None and hasattr(det_net, "to"):
+                det_net.to("cpu")
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            self._fa_offloaded = True
+        except Exception:
+            pass
 
     def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=None, carry=None,
-                      track_motion=False, a_cfg_scale=None, e_cfg_scale=None):
-        """Return frames, timing and either final tails or an indexed motion track."""
+                      track_motion=False, a_cfg_scale=None, e_cfg_scale=None,
+                      on_frames=None, on_track_ready=None, prev_emo=None, loop_target_tail=None):
+        """Return frames, timing and either final tails or an indexed motion track.
+
+        When `on_frames(index, batch)` is supplied, decoded uint8 RGB batches are delivered
+        strictly in presentation order as soon as they finish on GPU, allowing playback to
+        begin safely from a small prebuffer instead of blocking for the entire segment.
+        """
         from fast_float.streaming.dispatcher import FrameDispatcher
 
         anim_cfg = settings()["animation"]
@@ -126,6 +161,22 @@ class VisualEngine:
             first = None
             error = None
 
+            self.model._carry_state = carry
+            self.model._prev_emo_vec = prev_emo
+            self.model._loop_target_tail = loop_target_tail
+            chunks = [] if track_motion else None
+            self.model._motion_chunks = chunks
+            live_track = MotionTrack(chunks) if track_motion else None
+            if on_track_ready is not None and live_track is not None:
+                on_track_ready(live_track)
+
+            ref_file = portrait_path()
+            try:
+                ref_sig = (str(ref_file), ref_file.stat().st_mtime_ns)
+            except OSError:
+                ref_sig = None
+            self.model._ref_cache_key = ref_sig
+
             class Tap(FrameDispatcher):
                 def dispatch(self, index, batch, pts_ms):
                     nonlocal first, error
@@ -139,18 +190,20 @@ class VisualEngine:
                     if index < 0 or index + len(batch) > limit:
                         error = "renderer exceeded the request's frame budget"
                         return
+                    copied = []
                     for offset, frame in enumerate(batch):
                         slot = index + offset
                         if slot in frames:
                             error = "renderer repeated frame %d" % slot
                             return
-                        frames[slot] = np.asarray(frame).copy()
+                        arr = np.asarray(frame).copy()
+                        frames[slot] = arr
+                        copied.append(arr)
+                    if on_frames is not None and copied:
+                        on_frames(index, copied)
 
-            self.model._carry_state = carry
-            chunks = [] if track_motion else None
-            self.model._motion_chunks = chunks
             # Lazily restore the Wav2Vec2 emotion classifier to CUDA only if S2E is requested.
-            if str(emo).upper() == "S2E":
+            if isinstance(emo, str) and emo.upper() == "S2E":
                 emo_enc = getattr(self.model, "emotion_encoder", None)
                 if emo_enc is not None:
                     try:
@@ -164,33 +217,47 @@ class VisualEngine:
             tap = Tap()
             try:
                 self.agent.run_inference(
-                    res_video_path=None, ref_path=str(portrait_path()), audio_path=str(audio_path),
+                    res_video_path=None, ref_path=str(ref_file), audio_path=str(audio_path),
                     a_cfg_scale=a_cfg_scale, e_cfg_scale=e_cfg_scale,
                     emo=emo, nfe=nfe, seed=seed, verbose=False, dispatcher=tap,
                 )
             finally:
                 self.model._motion_chunks = None
+                self.model._ref_cache_key = None
+                self.model._prev_emo_vec = None
+                self.model._loop_target_tail = None
                 tap.shutdown(timeout=10)
             if cancel.is_set():
                 raise CancelledError()
             if error or first is None or sorted(frames) != list(range(limit)):
                 self.dropped += 1
                 raise RuntimeError(error or "renderer produced missing frames")
+            self._release_idle_face_alignment()
             self.vram_peak = max(self.vram_peak, self._poll_vram())
+            # Keep PyTorch allocator from encroaching on Ollama's VRAM headroom on 10 GB GPUs.
+            try:
+                import torch
+                if torch.cuda.is_available() and torch.cuda.is_initialized():
+                    free_b, _ = torch.cuda.mem_get_info()
+                    if free_b < 1400 * 1024 * 1024:
+                        torch.cuda.empty_cache()
+            except Exception:
+                pass
             return ([frames[i] for i in range(limit)], first,
                     time.perf_counter() - start,
-                    MotionTrack(chunks) if track_motion else self.model._last_tails)
+                    live_track if track_motion else self.model._last_tails)
         finally:
             frames.clear()
             self.lock.release()
 
     @staticmethod
     def _poll_vram():
+        """Fast GPU VRAM query (~0.025 ms via CUDA driver, zero nvidia-smi subprocess fork)."""
         try:
-            import subprocess as sp
-            o = sp.run(["nvidia-smi", "--query-gpu=memory.used",
-                        "--format=csv,noheader,nounits"], capture_output=True,
-                       text=True, timeout=5).stdout.strip()
-            return int(o.split()[0])
+            import torch
+            if torch.cuda.is_available() and torch.cuda.is_initialized():
+                free_b, total_b = torch.cuda.mem_get_info()
+                return int((total_b - free_b) // (1024 * 1024))
         except Exception:
-            return 0
+            pass
+        return 0

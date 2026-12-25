@@ -26,6 +26,7 @@ class Kokoro:
         self.directory = TemporaryDirectory(prefix="avatar-tts-")
         self.socket = str(Path(self.directory.name) / "tts.sock")
         self.process = None
+        self._client = None
         try:
             with open(self.directory.name + "/server.log", "w") as log:
                 self.process = subprocess.Popen([
@@ -44,20 +45,44 @@ class Kokoro:
             self.close()
             raise
 
+    def _reset_client(self):
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception:
+                pass
+            self._client = None
+
     def speak(self, text, path, voice, language):
-        client = _Connection(self.socket, timeout=15)
-        try:
-            client.request("POST", "/v1/audio/speech", json.dumps({
-                "model": "kokoro", "input": text, "voice": voice, "language": language,
-            }), {"Content-Type": "application/json"})
-            response = client.getresponse()
-            if response.status != 200:
-                raise RuntimeError(f"Kokoro HTTP {response.status}. {response.read(600).decode(errors='replace')}")
-            path.write_bytes(response.read())
-        finally:
-            client.close()
+        body = json.dumps({
+            "model": "kokoro", "input": text, "voice": voice, "language": language,
+        })
+        headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
+        last_exc = None
+        for attempt in range(2):
+            if self._client is None:
+                self._client = _Connection(self.socket, timeout=15)
+            try:
+                self._client.request("POST", "/v1/audio/speech", body, headers)
+                response = self._client.getresponse()
+                data = response.read()
+                if response.status != 200:
+                    self._reset_client()
+                    raise RuntimeError(f"Kokoro HTTP {response.status}. {data[:600].decode(errors='replace')}")
+                if response.will_close:
+                    self._reset_client()
+                path.write_bytes(data)
+                return
+            except (OSError, http.client.HTTPException) as exc:
+                self._reset_client()
+                last_exc = exc
+                if attempt == 1:
+                    raise RuntimeError(f"Kokoro connection failed: {exc}") from exc
+        if last_exc is not None:
+            raise last_exc
 
     def close(self):
+        self._reset_client()
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
             try:
