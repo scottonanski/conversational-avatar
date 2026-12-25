@@ -965,22 +965,49 @@ def scripted_turn(text):
 
 
 def main_ui():
-    from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtGui import QImage, QPixmap
-    from PySide6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLabel, QLineEdit,
+    from PySide6.QtCore import QRect, Qt, QTimer
+    from PySide6.QtGui import QImage, QPainter, QPixmap
+    from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                    QMainWindow, QPushButton, QTextEdit, QVBoxLayout, QWidget)
     import cv2
     from app.ui.presentation import Profile
+    from app.ui.theme import (ToggleSwitch, apply_studio_theme, format_transcript_html,
+                              state_badge_spec)
+    from app.ui.webcam_overlay import (PreviewFrameReader, paint_webcam_pip, pip_rect,
+                                       prepare_webcam_pixmap, preview_pixmap_from_rgb)
     app = QApplication(sys.argv)
+    apply_studio_theme(app)
     co = Coordinator()
     refs = {}
     co.presentation_profile = profile = Profile()
 
     class FaceLabel(QLabel):
         candidate = None
+        _webcam_pixmap = None
+        _last_pip_rect = None
+
+        def set_webcam_pixmap(self, pixmap):
+            if pixmap is None and self._webcam_pixmap is None:
+                return
+            self._webcam_pixmap = pixmap
+            rect = pip_rect(self.width(), self.height()) if pixmap is not None else None
+            if rect is not None and rect == self._last_pip_rect and rect[2] > 0:
+                x, y, w, h = rect
+                # Partial dirty-rect repaint keeps 60 fps PiP cheap without repainting Kate's portrait.
+                self.update(QRect(max(0, x - 3), max(0, y - 3), w + 6, h + 6))
+            else:
+                self._last_pip_rect = rect
+                self.update()
+
         def paintEvent(self, event):
             start = profile.now()
             super().paintEvent(event)
+            if self._webcam_pixmap is not None:
+                painter = QPainter(self)
+                try:
+                    paint_webcam_pip(painter, self.width(), self.height(), self._webcam_pixmap)
+                finally:
+                    painter.end()
             co.mark_painted(self.candidate)
             if co.state == "speaking" and self.candidate is not None:
                 profile.record("widget_paint", start)
@@ -1007,39 +1034,128 @@ def main_ui():
                 super().keyPressEvent(e)
 
     win = MainWin()
-    win.setWindowTitle("K.A.T.E. — Merkle-PMM live (P=clean)" if co.chat.backend == "pmm" else "K.A.T.E. — live (P=clean)")
-    img = FaceLabel("warming up — loading model…", alignment=Qt.AlignmentFlag.AlignCenter)
+    win.setWindowTitle("K.A.T.E. — Merkle-PMM" if co.chat.backend == "pmm" else "K.A.T.E.")
+    img = FaceLabel("Warming up model…", alignment=Qt.AlignmentFlag.AlignCenter)
     img.setObjectName("avatar-face")
     img.setMinimumSize(480, 480)
-    img.setStyleSheet("background:black;color:#888;font-size:18px;")
+
+    def _divider():
+        line = QFrame()
+        line.setObjectName("rail-divider")
+        line.setFrameShape(QFrame.Shape.HLine)
+        return line
+
     side = QVBoxLayout()
-    sidew = QWidget()
+    side.setContentsMargins(16, 14, 16, 14)
+    side.setSpacing(10)
+    sidew = QFrame()
+    sidew.setObjectName("studio-rail")
+    sidew.setFrameShape(QFrame.Shape.NoFrame)
     sidew.setLayout(side)
-    sidew.setMaximumWidth(380)
+    sidew.setMinimumWidth(340)
+    sidew.setMaximumWidth(390)
+
+    # Compact header bar: identity + active backend badge + quiet Mind/Settings triggers
+    header = QHBoxLayout()
+    header.setSpacing(8)
+    brand = QLabel("K.A.T.E.")
+    brand.setObjectName("brand-title")
+    backend_badge = QLabel(co.chat.backend.upper())
+    backend_badge.setObjectName("backend-badge")
+    mind_button = QPushButton("Mind")
+    mind_button.setObjectName("ghost-button")
+    mind_button.setCursor(Qt.CursorShape.PointingHandCursor)
+    settings_button = QPushButton("Settings")
+    settings_button.setObjectName("ghost-button")
+    settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+    header.addWidget(brand)
+    header.addWidget(backend_badge)
+    header.addStretch(1)
+    header.addWidget(mind_button)
+    header.addWidget(settings_button)
+    side.addLayout(header)
+    side.addWidget(_divider())
+
+    # Live state strip: semantic colored dot + state label + subtle fullscreen shortcut hint
+    status_row = QHBoxLayout()
+    status_row.setSpacing(7)
+    state_dot = QLabel()
+    state_dot.setFixedSize(8, 8)
+    state_dot.setStyleSheet("background:#94A3B8; border-radius:4px;")
+    state = QLabel("Starting…")
+    state.setObjectName("state-label")
+    shortcut_hint = QLabel("P fullscreen · ESC cancel")
+    shortcut_hint.setObjectName("shortcut-hint")
+    status_row.addWidget(state_dot)
+    status_row.addWidget(state)
+    status_row.addStretch(1)
+    status_row.addWidget(shortcut_hint)
+    side.addLayout(status_row)
+
+    # Conversation transcript
     hist = QTextEdit(readOnly=True)
-    side.addWidget(hist, stretch=3)
+    hist.setObjectName("transcript")
+    hist.setFrameShape(QFrame.Shape.NoFrame)
+    hist.setHtml(format_transcript_html(()))
+    side.addWidget(hist, stretch=1)
+
+    # Message composer
     row = QHBoxLayout()
+    row.setSpacing(8)
     entry = QLineEdit()
-    entry.setPlaceholderText("Type to her… (Enter sends)")
+    entry.setObjectName("chat-input")
+    entry.setPlaceholderText("Message K.A.T.E.…")
     send = QPushButton("Send")
-    row.addWidget(entry, stretch=3)
+    send.setObjectName("primary-button")
+    send.setCursor(Qt.CursorShape.PointingHandCursor)
+    row.addWidget(entry, stretch=1)
     row.addWidget(send)
     side.addLayout(row)
-    audio_route = QLabel()
-    audio_route.setWordWrap(True)
-    side.addWidget(audio_route)
+
+    # Tactile switches + subtle audio diagnostic links
+    side.addWidget(_divider())
+    toggles_row = QHBoxLayout()
+    toggles_row.setSpacing(14)
+    hands_free = ToggleSwitch("Hands-free mic")
+    hands_free.setChecked(co.hands_free)
+    hands_free.toggled.connect(lambda enabled: setattr(co, "hands_free", enabled))
+    show_webcam_preview = ToggleSwitch("Webcam PiP")
+    show_webcam_preview.setChecked(bool(settings().get("vision", {}).get("show_preview", True)))
+    toggles_row.addWidget(hands_free)
+    toggles_row.addWidget(show_webcam_preview)
+    toggles_row.addStretch(1)
+    side.addLayout(toggles_row)
+
     testrow = QHBoxLayout()
+    testrow.setSpacing(8)
     testmic = QPushButton("Test mic")
+    testmic.setObjectName("ghost-button")
+    testmic.setCursor(Qt.CursorShape.PointingHandCursor)
     testspk = QPushButton("Test speaker")
+    testspk.setObjectName("ghost-button")
+    testspk.setCursor(Qt.CursorShape.PointingHandCursor)
     testrow.addWidget(testmic)
     testrow.addWidget(testspk)
+    testrow.addStretch(1)
     side.addLayout(testrow)
-    ctrl_row = QHBoxLayout()
-    settings_button = QPushButton("Settings")
-    mind_button = QPushButton("Mind Inspector")
-    ctrl_row.addWidget(settings_button)
-    ctrl_row.addWidget(mind_button)
-    side.addLayout(ctrl_row)
+
+    audio_route = QLabel()
+    audio_route.setObjectName("muted-meta")
+    audio_route.setWordWrap(True)
+    audio_route.hide()
+    side.addWidget(audio_route)
+
+    # Recessed monospace telemetry footer
+    tele_panel = QFrame()
+    tele_panel.setObjectName("telemetry-panel")
+    tele_lay = QVBoxLayout(tele_panel)
+    tele_lay.setContentsMargins(10, 8, 10, 8)
+    tele_lay.setSpacing(2)
+    tele = QLabel("Initializing telemetry…")
+    tele.setObjectName("telemetry-text")
+    tele.setWordWrap(True)
+    tele_lay.addWidget(tele)
+    side.addWidget(tele_panel)
 
     def open_settings():
         from app.ui.settings_dialog import SettingsDialog
@@ -1047,7 +1163,8 @@ def main_ui():
         config["conversation"] = {"backend": co.chat.backend}
         def apply(backend, model, url):
             co.set_conversation(backend, model, url)
-            win.setWindowTitle("K.A.T.E. — Merkle-PMM live (P=clean)" if backend == "pmm" else "K.A.T.E. — live (P=clean)")
+            win.setWindowTitle("K.A.T.E. — Merkle-PMM" if backend == "pmm" else "K.A.T.E.")
+            backend_badge.setText(backend.upper())
             mind_button.setEnabled(backend == "pmm")
         SettingsDialog(config, apply, win).exec()
 
@@ -1055,15 +1172,27 @@ def main_ui():
         from PySide6.QtWidgets import QDialog
         dlg = QDialog(win)
         dlg.setWindowTitle("K.A.T.E. — Merkle-MemeGraph Mind Inspector")
-        dlg.resize(680, 540)
+        dlg.resize(720, 560)
         vlay = QVBoxLayout(dlg)
+        vlay.setContentsMargins(18, 16, 18, 16)
+        vlay.setSpacing(12)
+        hdr = QLabel("Merkle-MemeGraph Mind Inspector")
+        hdr.setObjectName("brand-title")
+        sub = QLabel("Cryptographically verified causal memory, reflections, and governed identity state.")
+        sub.setObjectName("muted-meta")
+        vlay.addWidget(hdr)
+        vlay.addWidget(sub)
         view = QTextEdit(readOnly=True)
-        view.setStyleSheet("font-family: monospace; font-size: 12px;")
+        view.setObjectName("mind-view")
         view.setPlainText(co.chat.mind_report())
-        vlay.addWidget(view)
+        vlay.addWidget(view, stretch=1)
         btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
         refresh_btn = QPushButton("Verify & Refresh")
+        refresh_btn.setObjectName("primary-button")
+        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn = QPushButton("Close")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         refresh_btn.clicked.connect(lambda: view.setPlainText(co.chat.mind_report()))
         close_btn.clicked.connect(dlg.accept)
         btn_row.addWidget(refresh_btn)
@@ -1074,17 +1203,9 @@ def main_ui():
     settings_button.clicked.connect(open_settings)
     mind_button.clicked.connect(open_mind_inspector)
     mind_button.setEnabled(co.chat.backend == "pmm")
-    hands_free = QCheckBox("Hands-free microphone")
-    hands_free.setChecked(co.hands_free)
-    hands_free.toggled.connect(lambda enabled: setattr(co, "hands_free", enabled))
-    side.addWidget(hands_free)
-    state = QLabel("state: starting…")
-    tele = QLabel("telemetry…")
-    tele.setWordWrap(True)
-    side.addWidget(state)
-    side.addWidget(tele)
-    side.addWidget(QLabel("P = her only • ESC exits fullscreen or cancels turn"))
     lay = QHBoxLayout()
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(0)
     lay.addWidget(img, stretch=3)
     lay.addWidget(sidew)
     c = QWidget()
@@ -1137,15 +1258,42 @@ def main_ui():
     timer.setTimerType(Qt.TimerType.PreciseTimer)
     timer.setInterval(8)
     last_frame = last_size = last_status = None
+    last_cam_poll = 0.0
+    last_cam_key = None
+    cam_reader: PreviewFrameReader | None = None
+    cam_reader_path = None
+    last_shm_seq = 0
+    last_shm_size = None
+
+    def _close_cam_reader():
+        nonlocal cam_reader, cam_reader_path, last_shm_seq, last_shm_size
+        if cam_reader is not None:
+            cam_reader.close()
+            cam_reader = None
+        cam_reader_path = None
+        last_shm_seq = 0
+        last_shm_size = None
+
+    def _on_preview_toggled(checked):
+        nonlocal last_cam_key, last_shm_seq, last_shm_size
+        if not checked:
+            last_cam_key = None
+            last_shm_seq = 0
+            last_shm_size = None
+            img.set_webcam_pixmap(None)
+
+    show_webcam_preview.toggled.connect(_on_preview_toggled)
 
     def tick():
-        nonlocal shown, last_frame, last_size, last_status
+        nonlocal shown, last_frame, last_size, last_status, last_cam_poll, last_cam_key
+        nonlocal cam_reader, cam_reader_path, last_shm_seq, last_shm_size
         if co.audio_status != "closed" and audio_route.text() != co.audio_status:
             audio_route.setText(co.audio_status)
+            audio_route.setVisible(bool(co.audio_status))
         with co._lock:
             messages = tuple(co.transcript)
         if messages != shown:
-            hist.setHtml("<br>".join(f"<b>{who}:</b> {escape(text)}" for who, text in messages))
+            hist.setHtml(format_transcript_html(messages))
             hist.verticalScrollBar().setValue(hist.verticalScrollBar().maximum())
             shown = messages
         co.service_voice()
@@ -1178,6 +1326,50 @@ def main_ui():
                 if profile.enabled:
                     profile.submitted(co._last_idx, co._turn.player.pos())
                 co.mark_presented()
+        if co.vision is not None and show_webcam_preview.isChecked():
+            _, _, pip_w, pip_h = pip_rect(size.width(), size.height())
+            shm_path = co.vision.preview_shm_path()
+            if shm_path is not None and pip_w > 0 and pip_h > 0:
+                if cam_reader is None or cam_reader_path != shm_path:
+                    _close_cam_reader()
+                    cam_reader = PreviewFrameReader(shm_path)
+                    cam_reader_path = shm_path
+                req_seq = 0 if last_shm_size != (pip_w, pip_h) else last_shm_seq
+                seq, rgb = cam_reader.read_latest(last_seq=req_seq)
+                if rgb is not None:
+                    cam_pix = preview_pixmap_from_rgb(rgb, pip_w, pip_h)
+                    if cam_pix is not None:
+                        last_shm_seq = seq
+                        last_shm_size = (pip_w, pip_h)
+                        img.set_webcam_pixmap(cam_pix)
+            else:
+                if cam_reader is not None:
+                    _close_cam_reader()
+                    img.set_webcam_pixmap(None)
+                now_mono = time.monotonic()
+                if (now_mono - last_cam_poll) >= 0.08:
+                    last_cam_poll = now_mono
+                    cam_path = co.vision.preview_image_path()
+                    if cam_path is None:
+                        if last_cam_key is not None:
+                            last_cam_key = None
+                            img.set_webcam_pixmap(None)
+                    elif pip_w > 0 and pip_h > 0:
+                        try:
+                            st = cam_path.stat()
+                            cam_key = (str(cam_path), st.st_mtime_ns, st.st_size, pip_w, pip_h)
+                        except OSError:
+                            cam_key = None
+                        if cam_key is not None and cam_key != last_cam_key:
+                            cam_pix = prepare_webcam_pixmap(cam_path, pip_w, pip_h, mirror=True)
+                            if cam_pix is not None:
+                                last_cam_key = cam_key
+                                img.set_webcam_pixmap(cam_pix)
+        elif last_cam_key is not None or last_shm_seq != 0:
+            last_cam_key = None
+            last_shm_seq = 0
+            last_shm_size = None
+            img.set_webcam_pixmap(None)
         availability = co.state == "listening"
         label = "hearing you" if co.voice_provisional else mode
         gnm_status = co.vision.status_text() if co.vision is not None else "off"
@@ -1188,12 +1380,18 @@ def main_ui():
             last_status = status
             for control in (send, testspk):
                 control.setEnabled(availability)
-            state.setText("state: %s" % label)
+            badge = state_badge_spec(label)
+            state.setText(badge["text"])
+            state_dot.setStyleSheet(f"background:{badge['dot']}; border-radius:4px;")
             t = co._tele
-            extra_mind = f" • Mind: {mind_status}" if mind_status else ""
-            tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s • GNM: %s%s" % (
-                t["cpu"], t["ram"], t["vram"], co.dropped,
-                (f"{status[4]:.3f}s" if status[4] is not None else "—"), gnm_status, extra_mind))
+            onset = f"{status[4]:.2f}s" if status[4] is not None else "—"
+            line1 = f"CPU {t['cpu']:.1f}% · RAM {t['ram']}M · VRAM {t['vram']}M · {onset}"
+            if co.dropped:
+                line1 += f" · skip {co.dropped}"
+            lines = [line1, f"GNM: {gnm_status}"]
+            if mind_status:
+                lines.append(f"Mind: {mind_status}")
+            tele.setText("\n".join(lines))
 
     timer.timeout.connect(tick)
     timer.start()
@@ -1211,12 +1409,13 @@ def main_ui():
             co.cancel_turn()
 
     refs["keys"] = keys
-    win.resize(1100, 640)
+    win.resize(1160, 680)
     win.show()
     LOG.info("window shown; loading heavy systems in background")
 
     co.start()
     rc = app.exec()
+    _close_cam_reader()
     co.shutdown()
     sys.exit(rc)
 

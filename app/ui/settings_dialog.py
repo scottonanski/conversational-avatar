@@ -1,4 +1,5 @@
 """Small in-app editor for the conversation provider and model."""
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QLabel, QLineEdit, QMessageBox, QVBoxLayout)
 
@@ -10,10 +11,15 @@ class SettingsDialog(QDialog):
     def __init__(self, config, apply, parent=None):
         super().__init__(parent)
         self.setWindowTitle("K.A.T.E. Settings")
-        self.setMinimumWidth(410)
+        self.setMinimumWidth(430)
         self._apply = apply
         self._models = {key: config[key].get("model", "") for _, key in self.PROVIDERS}
         self._previous = None
+        title = QLabel("Conversation Engine")
+        title.setObjectName("brand-title")
+        subtitle = QLabel("Select which AI provider and model power K.A.T.E.'s replies.")
+        subtitle.setObjectName("muted-meta")
+        subtitle.setWordWrap(True)
         self.provider = QComboBox()
         self.provider.setObjectName("settings-provider")
         for label, key in self.PROVIDERS:
@@ -25,15 +31,25 @@ class SettingsDialog(QDialog):
         self.url.setPlaceholderText("https://example.com/v1")
         self.url_label = QLabel("Service URL")
         form = QFormLayout()
+        form.setSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         form.addRow("AI provider", self.provider)
         form.addRow("Model", self.model)
         form.addRow(self.url_label, self.url)
-        self.note = QLabel("Changes apply to the next conversation. API keys remain in .env.")
+        self.note = QLabel("Changes apply to the next turn. API keys remain in .env.")
+        self.note.setObjectName("muted-meta")
         self.note.setWordWrap(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        save_btn = buttons.button(QDialogButtonBox.StandardButton.Save)
+        if save_btn is not None:
+            save_btn.setObjectName("primary-button")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
         layout.addLayout(form)
         layout.addWidget(self.note)
         layout.addWidget(buttons)

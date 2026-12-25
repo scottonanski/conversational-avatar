@@ -39,8 +39,8 @@ OPTIONAL = {"gemini": {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0),
                               "max_reply_tokens": (1, 1048576), "temperature": (0.0, 2.0)}}
 
 OPTIONAL_TABLES = {
-    "vision": {"enabled": bool, "send_image": bool, "camera_index": (0, 16),
-               "gnm_python": str, "fps": (1, 30)},
+    "vision": {"enabled": bool, "send_image": bool, "show_preview": bool,
+               "preview_fps": (1, 60), "camera_index": (0, 16), "gnm_python": str, "fps": (1, 30)},
 }
 
 

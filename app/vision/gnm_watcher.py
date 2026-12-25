@@ -30,6 +30,8 @@ class GNMWatcher:
         cfg = settings().get("vision", {}) if config is None else config
         self.enabled = bool(cfg.get("enabled", False))
         self.send_image = bool(cfg.get("send_image", True))
+        self.show_preview = bool(cfg.get("show_preview", True))
+        self.preview_fps = int(cfg.get("preview_fps", 60))
         self.camera_index = int(cfg.get("camera_index", 0))
         self.fps = int(cfg.get("fps", 6))
         raw_python = (os.environ.get("KATE_GNM_PYTHON") or cfg.get("gnm_python") or "").strip()
@@ -45,6 +47,7 @@ class GNMWatcher:
         self._thread: threading.Thread | None = None
         self._tmpdir: TemporaryDirectory | None = None
         self._snapshot_path: Path | None = None
+        self._preview_shm_path: Path | None = None
         self._latest: dict | None = None
         self._latest_ts: float = 0.0
         self._state = "off"
@@ -66,8 +69,10 @@ class GNMWatcher:
             self._stop.clear()
             self._state = "starting"
             if self._tmpdir is None:
-                self._tmpdir = TemporaryDirectory(prefix="kate_gnm_")
+                shm_root = "/dev/shm" if Path("/dev/shm").is_dir() else None
+                self._tmpdir = TemporaryDirectory(prefix="kate_gnm_", dir=shm_root)
             self._snapshot_path = Path(self._tmpdir.name) / "webcam_latest.jpg"
+            self._preview_shm_path = Path(self._tmpdir.name) / "webcam_preview.shm"
             cmd = [
                 str(self.gnm_python),
                 str(WORKER_SCRIPT),
@@ -77,7 +82,9 @@ class GNMWatcher:
                 str(self.fps),
             ]
             if self.send_image:
-                cmd.extend(["--snapshot-path", str(self._snapshot_path)])
+                cmd.extend(["--snapshot-path", str(self._snapshot_path), "--snapshot-interval", "0.45"])
+            if self.show_preview:
+                cmd.extend(["--preview-shm", str(self._preview_shm_path), "--preview-fps", str(self.preview_fps)])
             try:
                 self._proc = subprocess.Popen(
                     cmd,
@@ -145,10 +152,7 @@ class GNMWatcher:
             return None
         return snap.get("cue")
 
-    def latest_image_path(self, max_age_s: float = 5.0) -> Path | None:
-        """Return the latest webcam JPEG path if freshly captured."""
-        if not self.send_image:
-            return None
+    def _fresh_snapshot_path(self, max_age_s: float) -> Path | None:
         with self._lock:
             path = self._snapshot_path
         if path is None or not path.is_file():
@@ -160,6 +164,24 @@ class GNMWatcher:
             return path
         except OSError:
             return None
+
+    def preview_shm_path(self) -> Path | None:
+        """Return the active 60 fps shared-memory preview buffer path if ready."""
+        with self._lock:
+            path = self._preview_shm_path
+        if path is None or not path.is_file():
+            return None
+        return path
+
+    def preview_image_path(self, max_age_s: float = 3.0) -> Path | None:
+        """Return the latest webcam JPEG path for local UI self-view, independent of send_image."""
+        return self._fresh_snapshot_path(max_age_s=max_age_s)
+
+    def latest_image_path(self, max_age_s: float = 5.0) -> Path | None:
+        """Return the latest webcam JPEG path for LLM turns if send_image is enabled."""
+        if not self.send_image:
+            return None
+        return self._fresh_snapshot_path(max_age_s=max_age_s)
 
     def latest_image_b64(self, max_age_s: float = 5.0) -> str | None:
         """Return the latest webcam frame as base64 JPEG if freshly captured."""
@@ -195,6 +217,7 @@ class GNMWatcher:
             self._thread = None
             self._tmpdir = None
             self._snapshot_path = None
+            self._preview_shm_path = None
             self._state = "off"
         if proc is not None:
             try:

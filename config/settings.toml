@@ -59,6 +59,8 @@ cached_idle = true
 [vision]
 enabled = true
 send_image = true
+show_preview = true
+preview_fps = 60
 camera_index = 0
 gnm_python = ".venv-gnm/bin/python"
 fps = 6

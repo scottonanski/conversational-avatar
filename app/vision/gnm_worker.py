@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import fcntl
 import json
 import math
 import os
 import signal
+import struct
 import sys
+import threading
 import time
 import warnings
 
@@ -33,6 +36,14 @@ warnings.filterwarnings("ignore")
 
 import cv2
 import numpy as np
+
+try:
+    from app.vision.preview_shm import PreviewFrameWriter
+except ImportError:
+    from preview_shm import PreviewFrameWriter
+
+_V4L2_CID_EXPOSURE_AUTO_PRIORITY = 0x009A0903
+_VIDIOC_S_CTRL = 0xC008561C
 
 
 def _emit(payload: dict) -> None:
@@ -362,20 +373,82 @@ def _write_snapshot(bgr: np.ndarray, snapshot_path: str, max_width: int = 512) -
         return False
 
 
+def _disable_dynamic_framerate(camera_index: int) -> bool:
+    """Disable UVC low-light framerate halving so 60 fps cameras stay locked at 60 fps."""
+    dev = f"/dev/video{camera_index}"
+    try:
+        with open(dev, "rb+", buffering=0) as fh:
+            fcntl.ioctl(fh, _VIDIOC_S_CTRL, bytearray(struct.pack("Ii", _V4L2_CID_EXPOSURE_AUTO_PRIORITY, 0)))
+        return True
+    except OSError:
+        return False
+
+
+def _open_camera(camera_index: int, preview_fps: float) -> tuple[cv2.VideoCapture | None, float]:
+    cap = cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
+    if not cap.isOpened():
+        cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        return None, 0.0
+
+    mjpg = cv2.VideoWriter_fourcc(*"MJPG")
+    if preview_fps > 30.0:
+        # Logitech C922 and similar UVC webcams expose 60 fps at 1280x720 MJPG.
+        cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2.CAP_PROP_FPS, float(preview_fps))
+        if cap.get(cv2.CAP_PROP_FPS) >= 45.0:
+            _disable_dynamic_framerate(camera_index)
+        else:
+            cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_FPS, 30.0)
+    else:
+        cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_FPS, max(15.0, float(preview_fps)))
+
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap, float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+
+
+def _prepare_preview_rgb(bgr: np.ndarray, width: int = 320, height: int = 240) -> np.ndarray:
+    """Center-crop to 4:3, resize, horizontally mirror, and convert BGR->RGB for 60 fps PiP."""
+    h, w = bgr.shape[:2]
+    target_aspect = width / float(height)
+    src_aspect = w / float(max(1, h))
+    if src_aspect > target_aspect + 1e-3:
+        crop_w = max(1, int(round(h * target_aspect)))
+        x0 = (w - crop_w) // 2
+        bgr = bgr[:, x0 : x0 + crop_w]
+    elif src_aspect < target_aspect - 1e-3:
+        crop_h = max(1, int(round(w / target_aspect)))
+        y0 = (h - crop_h) // 2
+        bgr = bgr[y0 : y0 + crop_h, :]
+    small = cv2.resize(bgr, (width, height), interpolation=cv2.INTER_LINEAR)
+    mirrored = cv2.flip(small, 1)
+    return cv2.cvtColor(mirrored, cv2.COLOR_BGR2RGB)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Google GNM v4.0 webcam perception worker")
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--fps", type=float, default=6.0)
     parser.add_argument("--image", type=str, default="", help="Analyze a single image and exit")
     parser.add_argument("--snapshot-path", type=str, default="", help="Write latest resized webcam JPEG here")
-    parser.add_argument("--max-frames", type=int, default=0, help="Stop after N webcam frames (0=unlimited)")
+    parser.add_argument("--snapshot-interval", type=float, default=0.45, help="Minimum seconds between JPEG snapshots")
+    parser.add_argument("--preview-shm", type=str, default="", help="Write 60 fps mirrored RGB24 preview frames here")
+    parser.add_argument("--preview-fps", type=float, default=60.0, help="Target webcam capture/preview FPS")
+    parser.add_argument("--max-frames", type=int, default=0, help="Stop after N GNM frames (0=unlimited)")
     args = parser.parse_args()
 
-    stopping = False
+    stopping = threading.Event()
 
     def _handle_stop(_signum, _frame):
-        nonlocal stopping
-        stopping = True
+        stopping.set()
 
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
@@ -397,53 +470,107 @@ def main() -> int:
         _emit(res)
         return 0
 
-    cap = cv2.VideoCapture(args.camera, cv2.CAP_V4L2)
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(args.camera)
-    if not cap.isOpened():
+    cap, cam_fps = _open_camera(args.camera, args.preview_fps if args.preview_shm else min(args.preview_fps, 30.0))
+    if cap is None:
         _emit({"status": "unavailable", "error": f"Camera {args.camera} unavailable"})
         return 0
 
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     # Discard initial auto-exposure warmup frames.
     for _ in range(3):
         cap.read()
-    _emit({"status": "ready", "camera": args.camera, "model": "GNM_V4_GLR_EDGE_XXS_CPU"})
+
+    preview_writer: PreviewFrameWriter | None = None
+    if args.preview_shm:
+        try:
+            preview_writer = PreviewFrameWriter(args.preview_shm, width=320, height=240)
+        except OSError:
+            preview_writer = None
+
+    frame_lock = threading.Lock()
+    frame_ready = threading.Event()
+    latest_bgr: list[np.ndarray | None] = [None]
+    capture_stats = {"fps": cam_fps}
+
+    def _capture_loop() -> None:
+        min_period = (1.0 / float(args.preview_fps)) if args.preview_fps > 0 else 0.0
+        window_start = time.perf_counter()
+        window_frames = 0
+        while not stopping.is_set():
+            t_loop = time.perf_counter()
+            ok, bgr = cap.read()
+            if not ok or bgr is None:
+                time.sleep(0.02)
+                continue
+            if preview_writer is not None:
+                try:
+                    preview_writer.write_rgb(_prepare_preview_rgb(bgr, preview_writer.width, preview_writer.height))
+                except Exception:
+                    pass
+            with frame_lock:
+                latest_bgr[0] = bgr
+            frame_ready.set()
+            window_frames += 1
+            now_p = time.perf_counter()
+            if now_p - window_start >= 1.0:
+                capture_stats["fps"] = window_frames / (now_p - window_start)
+                window_start = now_p
+                window_frames = 0
+            # Only sleep if user explicitly capped preview_fps below camera native rate.
+            if min_period > 0.0 and args.preview_fps < 55.0:
+                rem = min_period - (time.perf_counter() - t_loop)
+                if rem > 0.002:
+                    time.sleep(rem)
+
+    cap_thread = threading.Thread(target=_capture_loop, name="gnm-cam-capture", daemon=True)
+    cap_thread.start()
+
+    _emit({
+        "status": "ready",
+        "camera": args.camera,
+        "camera_fps": round(cam_fps, 1),
+        "model": "GNM_V4_GLR_EDGE_XXS_CPU",
+    })
 
     period = 1.0 / max(1.0, float(args.fps))
+    snap_interval = max(0.05, float(args.snapshot_interval))
     processed = 0
     last_snap = 0.0
     try:
-        while not stopping:
+        while not stopping.is_set():
             loop_start = time.perf_counter()
-            ok, bgr = cap.read()
-            if not ok or bgr is None:
-                time.sleep(0.1)
+            if not frame_ready.wait(timeout=0.5):
+                continue
+            with frame_lock:
+                bgr = latest_bgr[0]
+            if bgr is None:
                 continue
             now_mono = time.monotonic()
-            has_snap = False
-            if args.snapshot_path and (now_mono - last_snap >= 0.45 or processed == 0):
-                has_snap = _write_snapshot(bgr, args.snapshot_path)
-                if has_snap:
+            if args.snapshot_path and (now_mono - last_snap >= snap_interval or processed == 0):
+                if _write_snapshot(bgr, args.snapshot_path):
                     last_snap = now_mono
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            # Downscale 720p frames to 640x360 for fast low-CPU GNM face analysis.
+            gnm_bgr = cv2.resize(bgr, (640, 360), interpolation=cv2.INTER_AREA) if bgr.shape[1] > 640 else bgr
+            rgb = cv2.cvtColor(gnm_bgr, cv2.COLOR_BGR2RGB)
             snapshot = analyzer.process(rgb)
             snapshot["status"] = "ok"
+            snapshot["preview_fps"] = round(float(capture_stats["fps"]), 1)
             if args.snapshot_path:
                 snapshot["has_image"] = bool(last_snap > 0.0)
             _emit(snapshot)
             processed += 1
             if args.max_frames > 0 and processed >= args.max_frames:
                 break
-            # Back off slightly when nobody is in front of the camera to keep CPU quiet.
+            # Back off GNM inference when nobody is present; preview thread stays at full 60 fps!
             target_period = period if snapshot.get("present") else max(period, 0.55)
             remaining = target_period - (time.perf_counter() - loop_start)
             if remaining > 0.005:
-                time.sleep(remaining)
+                stopping.wait(remaining)
     finally:
+        stopping.set()
+        cap_thread.join(timeout=1.5)
         cap.release()
+        if preview_writer is not None:
+            preview_writer.close()
     return 0
 
 
