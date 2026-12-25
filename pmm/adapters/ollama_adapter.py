@@ -4,8 +4,10 @@
 # Path: pmm/adapters/ollama_adapter.py
 from __future__ import annotations
 
+import base64
 import json
 import os
+from pathlib import Path
 from urllib import request
 
 from pmm.adapters import (
@@ -30,9 +32,14 @@ class OllamaAdapter:
         output_budget_tokens: int | None = None,
         output_budget_source: str | None = None,
         spoken: bool = False,
+        image_path: str | None = None,
+        visual_cue: str | None = None,
     ) -> None:
         self.model = model or os.environ.get("PMM_OLLAMA_MODEL", "llama3")
         self.spoken = spoken
+        self.image_path = image_path
+        self.visual_cue = (visual_cue or "").strip() or None
+        self._vision_supported: bool | None = None
         self.base_url = base_url or os.environ.get(
             "OLLAMA_BASE_URL", "http://localhost:11434"
         )
@@ -47,11 +54,54 @@ class OllamaAdapter:
             else "environment" if environment_budget else "not_applicable"
         )
 
+    def _supports_vision(self) -> bool:
+        if self._vision_supported is not None:
+            return self._vision_supported
+        supported = False
+        try:
+            req = request.Request(
+                f"{self.base_url.rstrip('/')}/api/show",
+                data=json.dumps({"name": self.model}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with request.urlopen(req, timeout=2) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+            supported = "vision" in (info.get("capabilities") or ())
+        except Exception:
+            supported = False
+        self._vision_supported = supported
+        return supported
+
     def generate_reply(
         self, system_prompt: str, user_prompt: str
     ) -> GenerationResult:
         output_format = SPOKEN_INSTRUCTIONS if self.spoken else ""
-        prompt = f"{system_prompt}{output_format}\nUser: {user_prompt}\nAssistant:"
+        image_b64 = None
+        if self.image_path:
+            img_file = Path(self.image_path)
+            if img_file.is_file() and self._supports_vision():
+                try:
+                    raw = img_file.read_bytes()
+                    if raw:
+                        image_b64 = base64.b64encode(raw).decode("ascii")
+                except OSError:
+                    image_b64 = None
+        visual_note = ""
+        if image_b64 is not None:
+            visual_note = (
+                "\n\n[Live webcam view: a fresh photo from the user's webcam is attached to this "
+                "turn so you can directly see them and anything they show you."
+            )
+            if self.visual_cue:
+                visual_note += f" Facial tracking also notes they appear to be {self.visual_cue}."
+            visual_note += " Respond naturally to what you actually see in the image when asked or relevant.]"
+        elif self.visual_cue:
+            visual_note = (
+                f"\n\n[Live visual context: facial tracking notes the user currently appears "
+                f"to be {self.visual_cue}.]"
+            )
+        prompt = f"{system_prompt}{output_format}{visual_note}\nUser: {user_prompt}\nAssistant:"
         prompt_measurements = {
             "adapter_system_primer_insertions": 0,
             "total_assembled_prompt_chars": len(prompt),
@@ -66,6 +116,8 @@ class OllamaAdapter:
             "options": options,
             "stream": False,
         }
+        if image_b64 is not None:
+            body["images"] = [image_b64]
         if self.spoken:
             body["think"] = False
             body["format"] = SPOKEN_SCHEMA

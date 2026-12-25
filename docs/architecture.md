@@ -1,6 +1,6 @@
 # Runtime layout
 
-`app/main.py` owns the desktop session and turn lifecycle. `app/chat/` selects a conversation provider, `app/audio/` runs microphone capture, Whisper, Kokoro and playback, `app/animation/` maintains continuous StatefulFLOAT motion, and `app/ui/` controls display layout.
+`app/main.py` owns the desktop session and turn lifecycle. `app/chat/` selects a conversation provider, `app/audio/` runs microphone capture, Silero VAD, Cactus Whistle STT, Kokoro TTS and clocked playback, `app/animation/` maintains continuous StatefulFLOAT motion and reply-tone/GNM emotion selection, `app/vision/` runs the optional CPU-only Google GNM v4.0 webcam sidecar, and `app/ui/` controls display layout.
 
 On a live turn, Kate passes typed or transcribed input directly to the selected backend, synthesizes its reply, and uses the playback clock to display the corresponding motion. PMM uses a serialized managed turn at the local ledger, with a record of completed generation kept separately from playback status.
 

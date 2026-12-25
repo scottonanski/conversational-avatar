@@ -45,6 +45,7 @@ BASE = HERE.parents[0]
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
 
+from app.animation.emotion import describe_visual_cue_for_llm, pick_emotion  # noqa: E402
 from app.chat import ChatSession  # noqa: E402
 from app.config import save_conversation_settings, settings
 
@@ -126,6 +127,7 @@ class Coordinator:
         self.A = A
         self.chat = ChatSession()
         self.vis = None
+        self.vision = None
         self.audio = None
         self.audio_status = "closed"
         self.runs = Path(runs_dir or BASE / "runs_live")
@@ -153,6 +155,8 @@ class Coordinator:
         self._idle_slot = 0
         self._idle_track = None
         self._idle_next = None
+        self._idle_cached = False
+        self._idle_next_cached = False
         self._candidate = None
         self._painted = None
         self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
@@ -254,6 +258,14 @@ class Coordinator:
         self._tele_worker.start()
         self._voice_worker = threading.Thread(target=self._listen_for_voice, name="avatar-voice")
         self._voice_worker.start()
+        if settings().get("vision", {}).get("enabled", False):
+            try:
+                from app.vision.gnm_watcher import GNMWatcher
+                self.vision = GNMWatcher()
+                self.vision.start()
+            except Exception as exc:
+                LOG.warning("GNM vision initialization skipped: %s", exc)
+                self.vision = None
 
     def _warm_conversation(self):
         try:
@@ -364,6 +376,8 @@ class Coordinator:
         self._sil_seq = []
         self._idle_track = None
         self._idle_next = None
+        self._idle_cached = False
+        self._idle_next_cached = False
 
     def _hold_painted(self):
         self._candidate = self._painted
@@ -373,19 +387,29 @@ class Coordinator:
         import soundfile as sf
         import numpy as np
 
+        cached_mode = bool(settings()["animation"].get("cached_idle", True))
+        idle_frames_n = 50 if cached_mode else 25
         with TemporaryDirectory() as directory:
             wav = Path(directory) / "listening.wav"
-            sf.write(wav, np.zeros(16000, np.float32), 16000)
+            sf.write(wav, np.zeros(idle_frames_n * 640, np.float32), 16000)
             while not (stop.is_set() or self._stop.is_set()):
                 with self._lock:
                     turn = self._turn
-                    after_speech = (self.state == "speaking" and turn.finished and
+                    after_speech = (self.state == "speaking" and turn is not None and turn.finished and
                                     turn.parts and not turn.idle_prefetched)
                     if after_speech:
                         cancel = self._idle_cancel = threading.Event()
                         _, _, idle_frames, track = turn.parts[-1]
                         carry = track.at(len(idle_frames) - 1)
                         turn.idle_prefetched = True
+                    elif cached_mode:
+                        # Render one smooth breathing loop once at idle entry, then ping-pong
+                        # in RAM so the GPU stays completely free for Ollama and speech.
+                        if self.state == "listening" and not self._sil_seq and self._idle_next is None:
+                            cancel = self._idle_cancel = threading.Event()
+                            carry = self._painted_carry()
+                        else:
+                            cancel = None
                     elif self.state in ("listening", "thinking") and self._idle_next is None:
                         cancel = self._idle_cancel = threading.Event()
                         if self._idle_track is not None:
@@ -395,16 +419,18 @@ class Coordinator:
                     else:
                         cancel = None
                 if cancel is None:
-                    stop.wait(0.01)
+                    stop.wait(0.05 if cached_mode else 0.01)
                     continue
                 try:
                     frames, _, _, track = self.vis.render_frames(
-                        wav, limit=25, cancel=cancel, carry=carry, track_motion=True)
-                    if len(frames) != 25:
+                        wav, limit=idle_frames_n, cancel=cancel, emo="neutral",
+                        carry=carry, track_motion=True)
+                    if len(frames) != idle_frames_n:
                         raise RuntimeError("listening render returned %d frames" % len(frames))
                     with self._lock:
                         if not cancel.is_set() and not stop.is_set():
                             self._idle_next = (frames, track)
+                            self._idle_next_cached = cached_mode
                 except CancelledError:
                     pass
                 except Exception:
@@ -474,8 +500,14 @@ class Coordinator:
                 self._require_active(turn)
                 turn.text = text
                 self.transcript.append(("you", text))
+            snap = self.vision.snapshot() if self.vision is not None else None
+            user_cue = snap.get("cue") if snap and snap.get("present") else None
+            self.chat.visual_cue = describe_visual_cue_for_llm(snap)
+            want_image = self.vision is not None and settings().get("vision", {}).get("send_image", True)
+            self.chat.visual_image_path = self.vision.latest_image_path() if want_image else None
+            self.chat.visual_image_b64 = self.vision.latest_image_b64() if want_image else None
             if self.chat.streaming and incremental:
-                self._stream_reply(turn)
+                self._stream_reply(turn, user_cue=user_cue)
                 return metrics
             started = time.perf_counter()
             reply = self.chat.generate(text)
@@ -492,7 +524,7 @@ class Coordinator:
                 if not is_pmm:
                     turn.reply = reply
             if is_pmm:
-                self._stream_reply(turn, speech_segments(reply, min(260, self.A.MAX_TTS_CHARACTERS)))
+                self._stream_reply(turn, speech_segments(reply, min(260, self.A.MAX_TTS_CHARACTERS)), user_cue=user_cue)
                 return metrics
             started = time.perf_counter()
             wav, via = self.A.synthesize(reply, Path(turn.files.name) / "speech.wav")
@@ -506,8 +538,11 @@ class Coordinator:
                                    self.A.MAX_SPEECH_SECONDS)
             expected = self.A.expected_video_frames(wav)
             carry = self._start_speech_render(turn)
+            emo_mode = settings()["animation"].get("emotion_mode", "tone_gnm")
+            emo = pick_emotion(reply, user_cue, mode=emo_mode)
+            metrics["emotion"] = emo
             frames, first, wall, track = self.vis.render_frames(
-                wav, limit=expected, cancel=turn.cancel, carry=carry, track_motion=True)
+                wav, limit=expected, cancel=turn.cancel, emo=emo, carry=carry, track_motion=True)
             if not frames or len(frames) != expected:
                 raise RuntimeError("rendered %d frames, expected %d" % (len(frames), expected))
             with self._lock:
@@ -531,6 +566,9 @@ class Coordinator:
                     self.transcript.append(("sys", "cancelled PMM turn failed: %s" % exc))
                     LOG.exception("cancelled PMM turn %s failed", turn.id)
         finally:
+            self.chat.visual_cue = None
+            self.chat.visual_image_path = None
+            self.chat.visual_image_b64 = None
             with self._lock:
                 if self._turn is not turn:
                     turn.files.cleanup()
@@ -542,6 +580,13 @@ class Coordinator:
             if self._idle_cancel is not None:
                 self._idle_cancel.set()
             self.state = "rendering"
+            if self._idle_cached:
+                # Cached breathing idle loop: launch playback immediately once
+                # the first speech clip renders, carrying motion from the last painted frame.
+                self._idle_next = None
+                self._idle_next_cached = False
+                turn.idle_bridge_frame = None
+                return self._painted_carry()
             if self._idle_track is not None:
                 if speech_frames is not None:
                     # Reserve enough already-rendered motion to cover this FLOAT
@@ -562,7 +607,7 @@ class Coordinator:
             self._idle_next = None
             return self._painted_carry()
 
-    def _stream_reply(self, turn, segments=None):
+    def _stream_reply(self, turn, segments=None, *, user_cue=None):
         import numpy as np
         import soundfile as sf
 
@@ -623,8 +668,11 @@ class Coordinator:
                 count = len(pcm) // (sr // 25)
                 if not turn.parts:
                     carry = self._start_speech_render(turn, speech_frames=count)
+                emo_mode = settings()["animation"].get("emotion_mode", "tone_gnm")
+                live_cue = (self.vision.cue() if self.vision is not None else None) or user_cue
+                emo = pick_emotion(sentence, live_cue, mode=emo_mode)
                 frames, _, wall, track = self.vis.render_frames(
-                    wav, limit=count, cancel=turn.cancel, carry=carry, track_motion=True)
+                    wav, limit=count, cancel=turn.cancel, emo=emo, carry=carry, track_motion=True)
                 if len(frames) != count:
                     raise RuntimeError(f"rendered {len(frames)} frames, expected {count}")
                 carry = track.at(count - 1)
@@ -634,8 +682,8 @@ class Coordinator:
                     if len(turn.parts) == 1:
                         turn.wav = wav
                         self.state = "ready"
-                LOG.info("turn %s sentence %d ready: %d frames, FLOAT %.3fs, turn %.3fs",
-                         turn.id, len(turn.parts), count, wall, time.perf_counter() - turn.start)
+                LOG.info("turn %s sentence %d ready: %d frames, emo=%s, FLOAT %.3fs, turn %.3fs",
+                         turn.id, len(turn.parts), count, emo, wall, time.perf_counter() - turn.start)
         except CancelledError:
             raise
         except Exception as exc:
@@ -713,6 +761,9 @@ class Coordinator:
         if any(w is not None and w is not threading.current_thread() and w.is_alive()
                for w in workers):
             return False
+        if self.vision is not None:
+            self.vision.stop()
+            self.vision = None
         if self.audio is not None:
             self.audio.close()
             self.audio.close_synthesis()
@@ -809,11 +860,19 @@ class Coordinator:
                     starting = not self._sil_seq
                     self._sil_seq, self._idle_track = self._idle_next
                     self._idle_next = None
+                    self._idle_cached = self._idle_next_cached
+                    self._idle_next_cached = False
                     # Keep contiguous batches on their existing slot grid. After a
                     # genuine gap, start from the next available presentation slot.
                     self._idle_slot = slot if starting or slot > boundary else boundary
                 if self._sil_seq:
-                    i = min(slot - self._idle_slot, len(self._sil_seq) - 1)
+                    if self._idle_cached and len(self._sil_seq) > 1:
+                        n = len(self._sil_seq)
+                        span = 2 * (n - 1)
+                        pos = max(0, slot - self._idle_slot) % span
+                        i = pos if pos < n else span - pos
+                    else:
+                        i = min(slot - self._idle_slot, len(self._sil_seq) - 1)
                     frame = self._sil_seq[i]
                     self._candidate = (frame, self._idle_track, i)
                     return frame, self.state, 0.0
@@ -1077,17 +1136,18 @@ def main_ui():
                 co.mark_presented()
         availability = co.state == "listening"
         label = "hearing you" if co.voice_provisional else mode
+        gnm_status = co.vision.status_text() if co.vision is not None else "off"
         status = (availability, label, co._tele, co.dropped,
-                  co.turn_latencies[-1] if co.turn_latencies else None)
+                  co.turn_latencies[-1] if co.turn_latencies else None, gnm_status)
         if status != last_status:
             last_status = status
             for control in (send, testspk):
                 control.setEnabled(availability)
             state.setText("state: %s" % label)
             t = co._tele
-            tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s" % (
+            tele.setText("cpu %.1f%% • ram %dMB • vram %dMB • skip %d • GUI onset %s • GNM: %s" % (
                 t["cpu"], t["ram"], t["vram"], co.dropped,
-                (f"{status[-1]:.3f}s" if status[-1] is not None else "—")))
+                (f"{status[4]:.3f}s" if status[4] is not None else "—"), gnm_status))
 
     timer.timeout.connect(tick)
     timer.start()

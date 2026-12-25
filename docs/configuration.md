@@ -12,7 +12,10 @@ Open **Settings** in K.A.T.E. to choose the AI provider and model. The choice is
 | `[ollama].context_size`, `gpu_layers`, `cpu_threads`, `max_reply_tokens`, `temperature` | Local Ollama inference and reply settings. `gpu_layers = -1` lets Ollama choose GPU layers. Cloud sessions use temperature but not the local hardware and context settings. |
 | `[pmm].model`, `[pmm].ollama_url` | PMM model and local Ollama server. |
 | `[voice].voice`, `[voice].language` | Kokoro voice and language. The default is `bf_lily` with `en-gb`. Another English voice to try is `af_heart` with `en-us`. |
-| `[animation].portrait`, `[animation].sampling_steps` | Portrait image and FLOAT sampling steps. Relative paths start at the installation directory. |
+| `[animation].portrait`, `[animation].sampling_steps` | Portrait image and FLOAT ODE sampling steps (default `10`). Relative paths start at the installation directory. |
+| `[animation].use_fp16`, `cached_idle` | Optional GPU efficiency settings. `use_fp16 = true` runs StatefulFLOAT with CUDA FP16 autocast; `cached_idle = true` ping-pongs a cached breathing loop while idle for ~0% idle GPU usage. |
+| `[animation].a_cfg_scale`, `e_cfg_scale`, `emotion_mode` | Optional expression and lip-sync controls. `emotion_mode` accepts `"tone_gnm"` (reply semantics + live GNM cues, offloads unused Wav2Vec2 emotion weights to CPU), `"s2e"` (audio-only speech emotion), or `"neutral"`. |
+| `[vision].enabled`, `send_image`, `camera_index`, `gnm_python`, `fps` | Optional `[vision]` table for the CPU-only Google GNM v4.0 webcam sidecar. `gnm_python` defaults to `.venv-gnm/bin/python` (relative to the install directory, or set `KATE_GNM_PYTHON`) with `google-gnm[predict]` and `opencv-python`; `send_image = true` attaches fresh resized webcam JPEGs to vision-capable Ollama, PMM, and Gemini turns. |
 | `[speech_recognition]`, `[audio]` | The local Whistle model path, hands-free mode and echo cancellation. Whistle runs on the CPU. |
 | `[audio].microphone_source`, `speaker_sink` | Optional PipeWire device names used for echo cancellation; otherwise Kate selects devices automatically. |
 

@@ -27,6 +27,10 @@ class ChatSession:
         self.history = []
         self._ollama_target = None
         self._cloud_model = os.getenv("AVATAR_OLLAMA_CLOUD_MODEL") if self.backend == "ollama" else None
+        self.visual_cue = None
+        self.visual_image_path = None
+        self.visual_image_b64 = None
+        self._vision_caps = {}
         if self.system:
             self.history.append({"role": "system", "content": self.system})
 
@@ -59,11 +63,53 @@ class ChatSession:
     def streaming(self):
         return self.backend in ("ollama", "gemini")
 
-    def _messages(self, user_text):
+    def _ollama_supports_vision(self, base, model):
+        key = (base, model)
+        if key in self._vision_caps:
+            return self._vision_caps[key]
+        supported = False
+        try:
+            req = urllib.request.Request(
+                base + "/api/show",
+                data=json.dumps({"name": model}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=2) as response:
+                info = json.load(response)
+            supported = "vision" in (info.get("capabilities") or ())
+        except (OSError, ValueError):
+            supported = False
+        self._vision_caps[key] = supported
+        return supported
+
+    def _system_prompt(self, *, image_attached=False):
+        if not self.system:
+            return None
+        cue = (self.visual_cue or "").strip()
+        if image_attached:
+            extra = (
+                "\n\n[Live webcam view: a fresh photo from the person's webcam is attached to their "
+                "latest message so you can see them directly as in a live video call."
+            )
+            if cue:
+                extra += f" Facial tracking also notes they appear to be {cue}."
+            extra += " Respond naturally to what you actually see when relevant.]"
+            return self.system + extra
+        if not cue:
+            return self.system
+        return (
+            self.system
+            + f"\n\n[Live visual context: facial tracking notes the person you are speaking with currently "
+              f"appears to be {cue}. Factor this gently into your tone.]"
+        )
+
+    def _messages(self, user_text, *, image_attached=False):
         offset = int(bool(self.system))
-        return self.history[:offset] + self.history[offset:][-12:] + [
-            {"role": "user", "content": user_text},
-        ]
+        head = [{"role": "system", "content": self._system_prompt(image_attached=image_attached)}] if offset else []
+        user_msg = {"role": "user", "content": user_text}
+        if image_attached and self.visual_image_b64:
+            user_msg["images"] = [self.visual_image_b64]
+        return head + self.history[offset:][-12:] + [user_msg]
 
     def _ollama(self, messages, *, warmup=False):
         config = settings()["ollama"]
@@ -93,7 +139,7 @@ class ChatSession:
         if self._cloud_model:
             request.add_unredirected_header("Authorization", "Bearer " + key)
         try:
-            return urllib.request.urlopen(request, timeout=15)
+            return urllib.request.urlopen(request, timeout=45)
         except urllib.error.HTTPError as exc:
             if self._cloud_model and exc.code == 401:
                 raise RuntimeError("Ollama Cloud rejected the API key in .env.") from exc
@@ -112,7 +158,11 @@ class ChatSession:
         if self.backend == "gemini":
             yield from self._gemini_stream(user_text, cancel)
             return
-        with self._ollama(self._messages(user_text)) as response:
+        attach_img = False
+        if self.visual_image_b64 and not self._cloud_model:
+            config = settings()["ollama"]
+            attach_img = self._ollama_supports_vision(config["url"].rstrip("/"), config["model"])
+        with self._ollama(self._messages(user_text, image_attached=attach_img)) as response:
             for line in response:
                 if cancel.is_set():
                     return
@@ -132,14 +182,21 @@ class ChatSession:
             raise RuntimeError("Gemini needs GEMINI_API_KEY in .env or the environment.")
         config = settings()["gemini"]
         model = config["model"].strip()
-        messages = self._messages(user_text)
-        payload = {"contents": [
-            {"role": "model" if message["role"] == "assistant" else "user",
-             "parts": [{"text": message["content"]}]}
-            for message in messages if message["role"] != "system"
-        ]}
+        attach_img = bool(self.visual_image_b64)
+        messages = self._messages(user_text, image_attached=False)
+        contents = []
+        non_system = [m for m in messages if m["role"] != "system"]
+        for idx, message in enumerate(non_system):
+            parts = [{"text": message["content"]}]
+            if attach_img and idx == len(non_system) - 1 and message["role"] == "user":
+                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": self.visual_image_b64}})
+            contents.append({
+                "role": "model" if message["role"] == "assistant" else "user",
+                "parts": parts,
+            })
+        payload = {"contents": contents}
         if self.system:
-            payload["systemInstruction"] = {"parts": [{"text": self.system}]}
+            payload["systemInstruction"] = {"parts": [{"text": self._system_prompt(image_attached=attach_img)}]}
         options = {target: config[source] for source, target in (
             ("temperature", "temperature"), ("top_p", "topP"), ("top_k", "topK"),
             ("max_output_tokens", "maxOutputTokens")) if source in config}
@@ -198,7 +255,11 @@ class ChatSession:
                 boundaries = r'[.!?,;:]["”]?(?=\s)'
             for boundary in re.finditer(boundaries, pending):
                 text = pending[:boundary.end()].strip()
-                minimum_words = 6 if text.rstrip('"”')[-1] in ",;:" else 5
+                ends_clause = text.rstrip('"”')[-1] in ",;:"
+                if first_segment:
+                    minimum_words = 4 if ends_clause else 3
+                else:
+                    minimum_words = 5
                 if len(text.split()) >= minimum_words:
                     break
             else:
@@ -214,7 +275,11 @@ class ChatSession:
             from app.chat.pmm import managed_reply, ollama_target
 
             self._ollama_target = ollama_target()
-            return managed_reply(user_text)
+            return managed_reply(
+                user_text,
+                image_path=self.visual_image_path,
+                visual_cue=self.visual_cue,
+            )
         if self.streaming:
             import threading
 

@@ -82,6 +82,8 @@ def instantiate_adapter(
     output_budget_source: str | None = None,
     *,
     spoken: bool = False,
+    image_path: Optional[str] = None,
+    visual_cue: Optional[str] = None,
 ) -> Any:
     """Instantiate the adapter for the resolved provider and model."""
     if provider == "openai":
@@ -100,6 +102,8 @@ def instantiate_adapter(
             output_budget_tokens=output_budget_tokens,
             output_budget_source=output_budget_source,
             spoken=spoken,
+            image_path=image_path,
+            visual_cue=visual_cue,
         )
     elif provider == "opencode-go":
         from pmm.adapters.opencode_adapter import OpenCodeGoAdapter
@@ -128,6 +132,8 @@ def run_one_turn(
     include_events: bool = False,
     output_budget_tokens: int | None = None,
     spoken: bool = False,
+    image_path: Optional[str] = None,
+    visual_cue: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute a single PMM turn synchronously and return structured updates."""
     if db_path != ":memory:":
@@ -144,6 +150,8 @@ def run_one_turn(
             include_events=include_events,
             output_budget_tokens=output_budget_tokens,
             spoken=spoken,
+            image_path=image_path,
+            visual_cue=visual_cue,
         )
 
 
@@ -157,6 +165,8 @@ def _run_one_turn_owned(
     include_events: bool = False,
     output_budget_tokens: int | None = None,
     spoken: bool = False,
+    image_path: Optional[str] = None,
+    visual_cue: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run one turn while the caller retains fenced writer ownership."""
 
@@ -178,6 +188,8 @@ def _run_one_turn_owned(
             resolved_output_budget,
             output_budget_source,
             spoken=spoken,
+            image_path=image_path,
+            visual_cue=visual_cue,
         )
     elif output_budget_tokens is not None or os.environ.get(
         "PMM_OUTPUT_BUDGET_TOKENS"
@@ -402,6 +414,14 @@ def parse_args() -> argparse.Namespace:
         type=int,
         help="Provider-enforced maximum generated output tokens",
     )
+    parser.add_argument(
+        "--image-path",
+        help="Optional live webcam JPEG snapshot attached transiently to this turn",
+    )
+    parser.add_argument(
+        "--visual-cue",
+        help="Optional transient facial-tracking cue for this turn",
+    )
     return parser.parse_args()
 
 
@@ -437,6 +457,8 @@ def main() -> None:
             include_events=args.include_events,
             output_budget_tokens=args.output_budget_tokens,
             spoken=args.spoken,
+            image_path=args.image_path,
+            visual_cue=args.visual_cue,
         )
         print(json.dumps(results, indent=2), file=sys.stdout)
         sys.exit(0)

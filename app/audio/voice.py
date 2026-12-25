@@ -47,9 +47,9 @@ class VoiceActivity:
             else:
                 self._utterance.append(block)
                 self._quiet = self._quiet + 1 if probability < 0.35 else 0
-                if self._quiet >= 19 or len(self._utterance) >= 469:
-                    # Retain 128 ms of trailing quiet for the transcription input.
-                    trim = max(0, self._quiet - 4)
+                if self._quiet >= 14 or len(self._utterance) >= 469:
+                    # Retain 96 ms of trailing quiet for the transcription input.
+                    trim = max(0, self._quiet - 3)
                     utterance = self._utterance[:-trim] if trim else self._utterance
                     self.reset()
                     return np.concatenate(utterance)

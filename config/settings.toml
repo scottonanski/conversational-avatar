@@ -4,7 +4,7 @@
 
 # Choose your AI provider: gemini, ollama, pmm, openai_compat
 [conversation]
-backend = "ollama"
+backend = "pmm"
 
 # Google Gemini (cloud): change model to select a Gemini model.
 [gemini]
@@ -19,11 +19,11 @@ model = "gemini-flash-latest"
 [ollama]
 model = "qwen3.5:4b"
 url = "http://127.0.0.1:11434"
-context_size = 1024
-# Keep the language model on the CPU so FLOAT has room on a 10 GB GPU.
-gpu_layers = 0
-cpu_threads = 4
-max_reply_tokens = 96
+context_size = 2048
+# Full GPU offload fits comfortably alongside FP16 FLOAT + cached idle loop on a 10 GB GPU.
+gpu_layers = -1
+cpu_threads = 6
+max_reply_tokens = 84
 temperature = 0.5
 
 # OpenAI-compatible service: set its URL and model.
@@ -35,7 +35,7 @@ temperature = 0.5
 
 # PMM: select the model used by the PMM runtime.
 [pmm]
-model = "llama3.2:latest"
+model = "qwen3.5:4b"
 ollama_url = "http://localhost:11434"
 
 [speech_recognition]
@@ -50,6 +50,18 @@ cpu_threads = 6
 [animation]
 portrait = "assets/portrait.png"
 sampling_steps = 10
+use_fp16 = true
+a_cfg_scale = 2.5
+e_cfg_scale = 1.2
+emotion_mode = "tone_gnm"
+cached_idle = true
+
+[vision]
+enabled = true
+send_image = true
+camera_index = 0
+gnm_python = ".venv-gnm/bin/python"
+fps = 6
 
 [audio]
 hands_free = true

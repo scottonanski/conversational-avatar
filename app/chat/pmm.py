@@ -29,7 +29,7 @@ def ollama_target():
             model or os.getenv("PMM_OLLAMA_MODEL", "llama3"))
 
 
-def managed_reply(text):
+def managed_reply(text, *, image_path=None, visual_cue=None):
     root = ROOT
     if not (root / "pmm/runtime/oneshot_cli.py").is_file():
         raise RuntimeError(f"Kate's PMM is missing at {root}.")
@@ -43,6 +43,10 @@ def managed_reply(text):
     if model:
         command.extend(("--model", model))
     command.append("--spoken")
+    if image_path is not None and Path(image_path).is_file():
+        command.extend(("--image-path", str(image_path)))
+    if visual_cue:
+        command.extend(("--visual-cue", str(visual_cue)))
 
     lock_path = ledger.with_name(ledger.name + ".kate.lock")
     try:

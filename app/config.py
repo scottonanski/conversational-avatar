@@ -32,9 +32,16 @@ SCHEMA = {
 OPTIONAL = {"gemini": {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0),
                        "top_k": (1, 1000000), "max_output_tokens": (1, 1048576)},
             "speech_recognition": {"device": ("cpu", "cuda"), "precision": ("int8", "float32", "float16", "int8_float32", "int8_float16")},
+            "animation": {"use_fp16": bool, "a_cfg_scale": (0.5, 10.0), "e_cfg_scale": (0.0, 10.0),
+                          "emotion_mode": ("tone_gnm", "s2e", "neutral"), "cached_idle": bool},
             "audio": {"microphone_source": str, "speaker_sink": str},
             "openai_compat": {"url": "url", "model": str,
                               "max_reply_tokens": (1, 1048576), "temperature": (0.0, 2.0)}}
+
+OPTIONAL_TABLES = {
+    "vision": {"enabled": bool, "send_image": bool, "camera_index": (0, 16),
+               "gnm_python": str, "fps": (1, 30)},
+}
 
 
 def valid(value, rule):
@@ -77,7 +84,19 @@ def load_settings(path=SETTINGS_PATH):
         unknown = set(values) - fields.keys() - OPTIONAL.get(section, {}).keys()
         if unknown:
             raise ValueError(f"{path}: unknown [{section}] settings {', '.join(sorted(unknown))}")
-    if unknown := set(config) - SCHEMA.keys():
+    for section, opt_fields in OPTIONAL_TABLES.items():
+        if section not in config:
+            continue
+        values = config[section]
+        if not isinstance(values, dict):
+            raise ValueError(f"{path}: [{section}] must be a table")
+        for field, rule in opt_fields.items():
+            if field in values and not valid(values[field], rule):
+                raise ValueError(f"{path}: [{section}].{field} expects {rule}")
+        unknown = set(values) - opt_fields.keys()
+        if unknown:
+            raise ValueError(f"{path}: unknown [{section}] settings {', '.join(sorted(unknown))}")
+    if unknown := set(config) - SCHEMA.keys() - OPTIONAL_TABLES.keys():
         raise ValueError(f"{path}: unknown tables {', '.join(sorted(unknown))}")
     return config
 
