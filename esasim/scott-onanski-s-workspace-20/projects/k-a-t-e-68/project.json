@@ -9,7 +9,7 @@
     "type": "research",
     "cover": "c8",
     "cover_file": "assets/cover.svg",
-    "readme": null,
+    "readme": "README.md",
     "blueprints": [
         {
             "name": "01 - KATE Desktop Check",
@@ -20,7 +20,7 @@
         {
             "name": "02 - KATE Ubuntu Setup and Launch",
             "file": "blueprints/02-kate-ubuntu-setup-and-launch.json",
-            "published_version": 10,
+            "published_version": 12,
             "nodes": 1
         }
     ],
