@@ -1,0 +1,15 @@
+{
+    "esasim": {
+        "kind": "project",
+        "project_id": 68,
+        "workspace": "Scott ONanski's workspace"
+    },
+    "name": "K.A.T.E.",
+    "description": "Kinetic Avatar for Thought and Expression. A local conversational avatar with speech, optional webcam vision and persistent memory.",
+    "type": "research",
+    "cover": "c8",
+    "cover_file": "assets/cover.svg",
+    "readme": null,
+    "blueprints": [],
+    "blocks": []
+}
