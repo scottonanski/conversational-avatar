@@ -42,7 +42,7 @@ An [EsaSim](https://esacode.com/) project of the workspace Scott ONanski's works
 ### Blueprints in this repository
 
 - [01 - KATE Desktop Check](blueprints/01-kate-desktop-check.json) · 1 block · version 1
-- [02 - KATE Ubuntu Setup and Launch](blueprints/02-kate-ubuntu-setup-and-launch.json) · 1 block · version 1
+- [02 - KATE Ubuntu Setup and Launch](blueprints/02-kate-ubuntu-setup-and-launch.json) · 1 block · version 10
 
 ### Workspace blocks it uses
 
