@@ -1,0 +1,26 @@
+{
+    "id": "ws-kate-desktop-check",
+    "version": "1",
+    "name": "KATE Desktop Check",
+    "category": "My blocks",
+    "icon": "code",
+    "side": "backend",
+    "customizable": true,
+    "summary": "Checks Linux desktop, audio, camera, NVIDIA and Ollama visibility without opening devices.",
+    "help": "",
+    "inputs": [],
+    "outputs": [],
+    "params": [],
+    "hardware": [
+        "cpu"
+    ],
+    "layout": {
+        "code": {
+            "x": 330,
+            "y": 40
+        }
+    },
+    "esasim": {
+        "version": 1
+    }
+}

@@ -1,0 +1,28 @@
+{
+    "esasim": {
+        "kind": "blueprint",
+        "flow_id": 300
+    },
+    "name": "02 - KATE Ubuntu Setup and Launch",
+    "description": "An empty grid: drag blocks from the menu.",
+    "published_version": 1,
+    "updated": "2026-12-26 03:03:18",
+    "graph": {
+        "nodes": [
+            {
+                "id": "wskaw5qbxr",
+                "type": "ws-kate-ubuntu-setup-and-launch",
+                "x": 520,
+                "y": 520,
+                "params": {
+                    "mode": "Check"
+                }
+            }
+        ],
+        "edges": [],
+        "notes": [],
+        "dash": {
+            "items": []
+        }
+    }
+}

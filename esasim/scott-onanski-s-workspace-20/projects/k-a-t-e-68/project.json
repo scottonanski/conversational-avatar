@@ -10,6 +10,30 @@
     "cover": "c8",
     "cover_file": "assets/cover.svg",
     "readme": null,
-    "blueprints": [],
-    "blocks": []
+    "blueprints": [
+        {
+            "name": "01 - KATE Desktop Check",
+            "file": "blueprints/01-kate-desktop-check.json",
+            "published_version": 1,
+            "nodes": 1
+        },
+        {
+            "name": "02 - KATE Ubuntu Setup and Launch",
+            "file": "blueprints/02-kate-ubuntu-setup-and-launch.json",
+            "published_version": 1,
+            "nodes": 1
+        }
+    ],
+    "blocks": [
+        {
+            "id": "ws-kate-desktop-check",
+            "version": 1,
+            "name": "KATE Desktop Check"
+        },
+        {
+            "id": "ws-kate-ubuntu-setup-and-launch",
+            "version": 1,
+            "name": "KATE Ubuntu Setup and Launch"
+        }
+    ]
 }

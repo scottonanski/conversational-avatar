@@ -1,0 +1,26 @@
+{
+    "esasim": {
+        "kind": "blueprint",
+        "flow_id": 298
+    },
+    "name": "01 - KATE Desktop Check",
+    "description": "An empty grid: drag blocks from the menu.",
+    "published_version": 1,
+    "updated": "2026-12-26 02:53:11",
+    "graph": {
+        "nodes": [
+            {
+                "id": "wska3nxhp1",
+                "type": "ws-kate-desktop-check",
+                "x": 520,
+                "y": 520,
+                "params": []
+            }
+        ],
+        "edges": [],
+        "notes": [],
+        "dash": {
+            "items": []
+        }
+    }
+}

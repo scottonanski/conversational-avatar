@@ -1,0 +1,40 @@
+{
+    "id": "ws-kate-ubuntu-setup-and-launch",
+    "version": "1",
+    "name": "KATE Ubuntu Setup and Launch",
+    "category": "My blocks",
+    "icon": "code",
+    "side": "backend",
+    "customizable": true,
+    "summary": "Check this desktop, install an isolated copy, or launch K.A.T.E. with local memory.",
+    "help": "",
+    "inputs": [],
+    "outputs": [],
+    "params": [
+        {
+            "key": "mode",
+            "label": "Action",
+            "type": "select",
+            "default": "Check",
+            "options": [
+                "Check",
+                "Install",
+                "Verify",
+                "Launch"
+            ],
+            "help": "Check first. Install downloads a separate copy and models (20 GiB free). Verify tests CUDA and assets. Launch opens a desktop window with microphone and webcam enabled, using a separate local memory. Close it to finish. Run the worker in a desktop terminal."
+        }
+    ],
+    "hardware": [
+        "cpu"
+    ],
+    "layout": {
+        "code": {
+            "x": 330,
+            "y": 40
+        }
+    },
+    "esasim": {
+        "version": 1
+    }
+}
