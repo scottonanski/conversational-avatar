@@ -1,0 +1,18 @@
+{
+    "esasim": {
+        "kind": "files",
+        "version": 1
+    },
+    "release": null,
+    "datasets": [],
+    "assets": [
+        {
+            "path": "covers/kate.webp",
+            "size": 83606,
+            "sha256": "17ef2f2162b2dd2c26308d00f2fc47dedd89c10f138b7d895fd540816770ac55",
+            "zip": "assets/covers/kate.webp",
+            "in": "repo"
+        }
+    ],
+    "saved": "2026-12-26T23:23:57+00:00"
+}

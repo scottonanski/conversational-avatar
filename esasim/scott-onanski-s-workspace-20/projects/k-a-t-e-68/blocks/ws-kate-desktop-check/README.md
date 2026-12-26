@@ -1,15 +1,21 @@
 # KATE Desktop Check
 
-Checks Linux desktop, audio, camera, NVIDIA and Ollama visibility without opening devices.
+Check desktop device visibility without opening the devices.
 
 An [EsaSim](https://esacode.com/) blueprint block: it runs on a worker, in Python (`backend.py`, `def run(ctx)`).
 
 | | |
 |---|---|
-| Block | `ws-kate-desktop-check` · version 1 |
+| Block | `ws-kate-desktop-check` · version 2 |
 | Workspace | Scott ONanski's workspace |
 | Author | Scott ONanski |
 | Runs on | Any worker |
+
+## Outputs
+
+| Port | Type | Description |
+|---|---|---|
+| `report` Final report | Files (json) |  |
 
 ## Use it in EsaSim
 

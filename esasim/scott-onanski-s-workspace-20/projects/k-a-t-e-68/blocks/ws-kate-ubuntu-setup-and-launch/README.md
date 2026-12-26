@@ -1,21 +1,27 @@
 # KATE Ubuntu Setup and Launch
 
-Check this desktop, install an isolated copy, or launch K.A.T.E. with local memory.
+Run Qwen 3.5 4B directly inside this NVIDIA worker job. Check, install and verify without capture. Only Launch starts the desktop, mic and webcam.
 
 An [EsaSim](https://esacode.com/) blueprint block: it runs on a worker, in Python (`backend.py`, `def run(ctx)`).
 
 | | |
 |---|---|
-| Block | `ws-kate-ubuntu-setup-and-launch` · version 1 |
+| Block | `ws-kate-ubuntu-setup-and-launch` · version 7 |
 | Workspace | Scott ONanski's workspace |
 | Author | Scott ONanski |
-| Runs on | Any worker |
+| Runs on | NVIDIA GPU |
+
+## Outputs
+
+| Port | Type | Description |
+|---|---|---|
+| `report` Final report | Files (json) |  |
 
 ## Settings
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `mode` Action | select | `"Check"` | Check first. Install downloads a separate copy and models (20 GiB free). Verify tests CUDA and assets. Launch opens a desktop window with microphone and webcam enabled, using a separate local memory. Close it to finish. Run the worker in a desktop terminal. |
+| `mode` Action | select | `"Check"` | Allow 40 GiB for installation. Launch uses the microphone and camera on the desktop worker. |
 
 ## Use it in EsaSim
 

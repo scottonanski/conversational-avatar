@@ -3,13 +3,22 @@
     "version": "1",
     "name": "KATE Desktop Check",
     "category": "My blocks",
-    "icon": "code",
+    "icon": "cpu",
     "side": "backend",
     "customizable": true,
-    "summary": "Checks Linux desktop, audio, camera, NVIDIA and Ollama visibility without opening devices.",
+    "summary": "Check desktop device visibility without opening the devices.",
     "help": "",
     "inputs": [],
-    "outputs": [],
+    "outputs": [
+        {
+            "id": "report",
+            "label": "Final report",
+            "type": "files",
+            "formats": [
+                "json"
+            ]
+        }
+    ],
     "params": [],
     "hardware": [
         "cpu"
@@ -21,6 +30,6 @@
         }
     },
     "esasim": {
-        "version": 1
+        "version": 2
     }
 }

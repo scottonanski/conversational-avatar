@@ -1,12 +1,13 @@
 # ── EsaSim block ──────────────────────────────────────────────────────
-# KATE Desktop Check (ws-kate-desktop-check) · version 1 · worker block, Python: def run(ctx)
-# Checks Linux desktop, audio, camera, NVIDIA and Ollama visibility without opening devices.
+# KATE Desktop Check (ws-kate-desktop-check) · version 2 · worker block, Python: def run(ctx)
+# Check desktop device visibility without opening the devices.
 # Workspace: Scott ONanski's workspace · Author: Scott ONanski
 # Saved: 2026-12-26
 #
 # Inputs   ctx.inputs["id"] is a list of files: .path .name .size .read_text() .read_json()
 #   (none)
 # Outputs  ctx.output("id", "name.ext") is the path to write; ctx.write_json / ctx.write_text
+#   report      Files (json)              Final report
 #   telemetry   Live telemetry            ctx.telemetry("channel", data) while it runs
 # Settings ctx.params["key"]
 #   (none)
@@ -32,7 +33,7 @@ def run(ctx):
         return any(accessible(p, os.R_OK | os.W_OK, stat.S_ISCHR)
                    for p in glob.glob(pattern))
 
-    runtime = os.getenv("XDG_RUNTIME_DIR", "")
+    runtime = os.getenv("XDG_RUNTIME_DIR") or "/run/user/" + str(os.getuid())
     def endpoint(name):
         if not name or not runtime and not os.path.isabs(name):
             return False
@@ -49,10 +50,18 @@ def run(ctx):
         "camera_device": device("/dev/video[0-9]*"),
         "nvidia_device": device("/dev/nvidia[0-9]*"),
         "nvidia_control": device("/dev/nvidiactl"),
-        "ollama_on_path": bool(shutil.which("ollama")),
+        "avx2": "avx2" in open("/proc/cpuinfo", encoding="ascii", errors="ignore").read().split() if sys.platform.startswith("linux") and os.path.isfile("/proc/cpuinfo") else False,
     }
     ctx.log("Visibility only. No camera, audio, GPU or display opened.")
     for key, value in checks.items():
         ctx.log(key + (" visible" if value else " not detected"))
     ctx.progress(100, "Check complete")
+    lookup = os.path.expanduser("~/.local/bin") + os.pathsep + os.getenv("PATH", os.defpath)
+    tools = [s for s in "git curl uv ffmpeg pactl nvidia-smi flock".split() if not shutil.which(s,path=lookup)]
+    if sys.platform.startswith("linux"):
+        checks["ram"] = round(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3, 1)
+    checks.update(kind="kate-1",stage="Device check finished. Visibility does not guarantee capture.",tools=tools,
+                  disk=shutil.disk_usage(os.path.expanduser("~")).free // 1024**3)
+    ctx.telemetry("kate", checks)
+    ctx.write_json("report", "desktop.json", checks)
     return checks

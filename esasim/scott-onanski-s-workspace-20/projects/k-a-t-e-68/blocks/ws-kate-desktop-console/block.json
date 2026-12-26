@@ -1,0 +1,58 @@
+{
+    "id": "ws-kate-desktop-console",
+    "version": "1",
+    "name": "KATE Desktop Console",
+    "category": "My blocks",
+    "icon": "dashboard",
+    "side": "frontend",
+    "customizable": true,
+    "summary": "Shows desktop checks, live setup stages and portrait test results. Start one action per click on the selected worker.",
+    "help": "",
+    "inputs": [
+        {
+            "id": "live",
+            "label": "Status",
+            "type": "stream",
+            "optional": true
+        },
+        {
+            "id": "report",
+            "label": "Final report",
+            "type": "files",
+            "optional": true,
+            "formats": [
+                "json"
+            ]
+        }
+    ],
+    "outputs": [],
+    "params": [
+        {
+            "key": "page",
+            "label": "Page",
+            "type": "select",
+            "default": "Desktop",
+            "options": [
+                "Desktop",
+                "Setup"
+            ]
+        },
+        {
+            "key": "target",
+            "label": "Worker block ID",
+            "type": "text",
+            "default": ""
+        }
+    ],
+    "view": {
+        "w": 6,
+        "h": 7,
+        "resize": "both"
+    },
+    "permissions": [
+        "run"
+    ],
+    "esasim": {
+        "version": 2
+    }
+}

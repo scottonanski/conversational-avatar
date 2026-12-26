@@ -3,13 +3,22 @@
     "version": "1",
     "name": "KATE Ubuntu Setup and Launch",
     "category": "My blocks",
-    "icon": "code",
+    "icon": "play",
     "side": "backend",
     "customizable": true,
-    "summary": "Check this desktop, install an isolated copy, or launch K.A.T.E. with local memory.",
+    "summary": "Run Qwen 3.5 4B directly inside this NVIDIA worker job. Check, install and verify without capture. Only Launch starts the desktop, mic and webcam.",
     "help": "",
     "inputs": [],
-    "outputs": [],
+    "outputs": [
+        {
+            "id": "report",
+            "label": "Final report",
+            "type": "files",
+            "formats": [
+                "json"
+            ]
+        }
+    ],
     "params": [
         {
             "key": "mode",
@@ -22,11 +31,11 @@
                 "Verify",
                 "Launch"
             ],
-            "help": "Check first. Install downloads a separate copy and models (20 GiB free). Verify tests CUDA and assets. Launch opens a desktop window with microphone and webcam enabled, using a separate local memory. Close it to finish. Run the worker in a desktop terminal."
+            "help": "Allow 40 GiB for installation. Launch uses the microphone and camera on the desktop worker."
         }
     ],
     "hardware": [
-        "cpu"
+        "nvidia"
     ],
     "layout": {
         "code": {
@@ -35,6 +44,6 @@
         }
     },
     "esasim": {
-        "version": 1
+        "version": 7
     }
 }

@@ -5,8 +5,8 @@
     },
     "name": "01 - KATE Desktop Check",
     "description": "An empty grid: drag blocks from the menu.",
-    "published_version": 1,
-    "updated": "2026-12-26 02:53:11",
+    "published_version": 3,
+    "updated": "2026-12-26 23:13:36",
     "graph": {
         "nodes": [
             {
@@ -15,12 +15,52 @@
                 "x": 520,
                 "y": 520,
                 "params": []
+            },
+            {
+                "id": "katepanel",
+                "type": "ws-kate-desktop-console",
+                "x": 910,
+                "y": 520,
+                "params": {
+                    "page": "Desktop",
+                    "target": "wska3nxhp1"
+                }
             }
         ],
-        "edges": [],
+        "edges": [
+            {
+                "id": "wska3nxhp1.telemetry>katepanel.live",
+                "from": {
+                    "node": "wska3nxhp1",
+                    "port": "telemetry"
+                },
+                "to": {
+                    "node": "katepanel",
+                    "port": "live"
+                }
+            },
+            {
+                "id": "wska3nxhp1.report>katepanel.report",
+                "from": {
+                    "node": "wska3nxhp1",
+                    "port": "report"
+                },
+                "to": {
+                    "node": "katepanel",
+                    "port": "report"
+                }
+            }
+        ],
         "notes": [],
         "dash": {
-            "items": []
+            "items": {
+                "katepanel": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 6,
+                    "h": 7
+                }
+            }
         }
     }
 }

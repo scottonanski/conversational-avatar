@@ -1,37 +1,38 @@
 <!-- esasim: cover -->
-![K.A.T.E.](assets/cover.svg)
+![K.A.T.E.](assets/cover.jpg)
 <!-- /esasim: cover -->
 
 # K.A.T.E. — Kinetic Avatar for Thought and Expression
 
-Talk to a local animated avatar that can hear you, see your webcam and remember earlier conversations. After you confirm the webcam preview and vision status, try asking what you're holding. The avatar opens on **the worker's desktop**, so use the computer you're sitting at.
+KATE is a conversational avatar with speech, webcam vision and persistent memory. **Choose your NVIDIA worker in EsaSim. The worker loads Qwen 3.5 4B directly from a pinned Hugging Face download.** No Ollama installation, model server, Hugging Face login or cloud API key is required.
 
-**Research preview.** Launch starts the microphone and camera. Use a private space and get permission from anyone in view. The Check and Verify actions leave both devices closed.
+The **View** tab shows controls, progress and results for both blueprints. The animated face, conversation and camera preview open on the worker’s desktop. Use the computer you are sitting at. **Only Launch starts the microphone and webcam.** Get permission from anyone in view.
 
-## Before you run
+## Before the first run
 
-- Use an Ubuntu 24.04 or 26.04 x86-64 desktop with AVX2, a working NVIDIA driver, microphone, speakers and webcam. Allow 40 GiB free for a fresh install, including temporary downloads. The original demo ran on Ubuntu 26.04 with an RTX 3080 (10 GB) and 32 GB RAM.
-- Follow the [system prerequisites](https://github.com/scottonanski/conversational-avatar/blob/5a1c2f24ae28758ebdedc9c64a89c6fbb6ba2c78/docs/installation.md) for the Ubuntu libraries and uv. Include tar and zstd. Skip the standalone Ollama instructions. No system Ollama service, manual model pull or cloud key is required.
-- Pair an [EsaSim worker](https://esacode.com/docs/install-local-worker) and allow project code only after reviewing it. Use the native runner in your desktop session. If the worker is running as a service, stop that instance first. From the paired worker folder run `./esasim-worker run` as your regular user. Keep that terminal open. On Ubuntu 26.04 we built the worker from source because the prebuilt binary needed libjsoncpp.so.25.
+- Use a native Ubuntu 24.04 or 26.04 x86-64 desktop worker with AVX2, an NVIDIA GPU with BF16 support, Python 3.12, a microphone, speakers and a webcam. Allow 40 GiB of free disk space for installation. The reference machine has an RTX 3080 with 10 GB of VRAM and 32 GB of RAM.
+- Install the [Ubuntu system libraries and uv](https://github.com/scottonanski/conversational-avatar/blob/5a1c2f24ae28758ebdedc9c64a89c6fbb6ba2c78/docs/installation.md). Skip the standalone model and desktop setup steps. The EsaSim block handles these.
+- Pair an [EsaSim worker](https://esacode.com/docs/install-local-worker). For Launch, run it from your graphical desktop as your regular user. If running as a service, stop that instance first. From the paired worker folder, run `./esasim-worker run` and keep the terminal open. Install and Verify need the desktop audio server for the PortAudio checks. They can run without a display.
 
-Use the 40 GiB allowance above even if the original block tooltip says 20 GiB. Install and Verify need access to your desktop audio server because KATE checks PortAudio. They can run without a display when your audio session is accessible. Launch requires a desktop session.
+## Run KATE
 
-## Start here
+1. Choose your worker under **Compute**. Open **01 - KATE Desktop Check → View** and click **Check desktop**. The report shows which devices and tools the worker can see. It does not open the camera or record audio.
+2. Open **02 - KATE Ubuntu Setup and Launch → View**. Select **Check** and click **Run check**. Read the missing items in the panel. If only the display is missing, you can still install and verify.
+3. Select **Install** and click **Run install**. Run this once even if you installed a previous release. First use downloads the model, the avatar and its dependencies. The two model files total around 8 GB. The panel shows each stage.
+4. Select **Verify** and click **Run verify**. A successful run checks Qwen text generation, CUDA, the installed assets, GNM face detection and a Qwen image request using the bundled portrait. The logs include **GNM portrait inference passed** and **Qwen portrait request passed**. These checks use no live camera images.
+5. Select **Launch** and click **Start mic & camera**. Look for KATE on the worker’s desktop. Check the webcam preview before asking what you are holding. Close the desktop window to end the run.
 
-1. Select your desktop under **Compute**. Run **01 - KATE Desktop Check**. Check the logs for NVIDIA, a display (Wayland or X11), desktop audio and camera visibility. These checks do not open devices. If the display and audio are missing, check that the worker is running in a terminal on your desktop.
-2. Open **02 - KATE Ubuntu Setup and Launch** in Blueprint. Select the block and find **Action**. If the public copy is read-only, clone it into your workspace first. EsaSim may require a GitHub connection to clone.
-3. Start with **Check**. Read the log for missing prerequisites, even if the job succeeded. Resolve any missing items before continuing.
-4. Choose **Install**, wait for **Saved**, then press **Run**. The worker downloads K.A.T.E. at 5a1c2f2, a private Ollama runtime and the Qwen3.5 4B model and vision projector by SHA-256. It runs setup.sh --pmm, then separately creates .venv-gnm with Python 3.12, Google GNM at 69a73d4 and OpenCV. Running setup.sh alone skips this vision step. Run Install once even if you used the earlier edition.
-5. Choose **Verify**, wait for **Saved**, then **Run**. The block runs scripts.doctor, then checks the bundled portrait with GNM and Qwen. Look for both **GNM portrait inference passed** and **Qwen portrait request passed** followed by a successful job. The first Qwen image request can take a few minutes. Neither test opens the webcam or verifies live object recognition.
-6. Choose **Launch**, wait for **Saved**, then **Run**. Look for the avatar window on your desktop. Check the webcam preview and say hello. Close the window to finish the job. Return Action to **Check** to avoid starting the camera on your next run.
+If a job fails, open **Runs → Logs** for the first failed stage. Run Install again to complete an interrupted download. The standard blueprint Run button defaults to Check.
 
-## Privacy and limitations
+## What the worker runs
 
-The block starts a private Ollama 0.40.26 server on loopback for Install, Verify and Launch and stops it on normal exit. It checks the pinned Qwen files before use. Keep the default PMM model selected. The separate demo install lives under `~/.local/share/kate-esasim/`. Conversation history, perception summaries and reflections persist in `memory/kate_mind.db` there. Keep this database private. EsaSim receives job logs and status. Avoid sharing logs containing personal information.
+- Flow 02 uses [Qwen/Qwen3.5-4B at 851bf6e8](https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a). It verifies the cached files and loads the model in 4-bit NF4 on the GPU for the duration of the job. The inference environment includes PyTorch 2.11.0, torchvision 0.26.0 and Transformers 5.6.2. The block translates the desktop app’s requests through a temporary loopback connection on the same worker. No separate model service is required.
+- The block installs [KATE at 5a1c2f2](https://github.com/scottonanski/conversational-avatar/tree/5a1c2f24ae28758ebdedc9c64a89c6fbb6ba2c78) and separately creates `.venv-gnm` with Python 3.12, [Google GNM at 69a73d4](https://github.com/google/GNM/tree/69a73d4e70c0daacdb2af9e71cc8e52260868781) and OpenCV 4.12. Running the desktop setup script alone skips the GNM step.
+- The installation and caches live under `~/.local/share/kate-esasim/`. Conversation history and reflections persist in `memory/kate_mind.db` there. Use a private worker account. EsaSim receives job logs, progress and device reports. Keep your database private.
 
-Recognition and recall can be wrong. The Mind panel shows generated reflections and stored history. Its integrity check cannot establish that a recollection is accurate.
+Recognition and recall can be wrong. The Mind panel displays generated reflections. The integrity check verifies that the stored history is intact.
 
-[Source and setup](https://github.com/scottonanski/conversational-avatar) · [Third-party notices](https://github.com/scottonanski/conversational-avatar/blob/5a1c2f24ae28758ebdedc9c64a89c6fbb6ba2c78/THIRD_PARTY_NOTICES.md) · [Google GNM](https://github.com/google/GNM)
+[Third-party notices](https://github.com/scottonanski/conversational-avatar/blob/5a1c2f24ae28758ebdedc9c64a89c6fbb6ba2c78/THIRD_PARTY_NOTICES.md)
 
 <!-- esasim: files of the project -->
 
@@ -41,12 +42,19 @@ An [EsaSim](https://esacode.com/) project of the workspace Scott ONanski's works
 
 ### Blueprints in this repository
 
-- [01 - KATE Desktop Check](blueprints/01-kate-desktop-check.json) · 1 block · version 1
-- [02 - KATE Ubuntu Setup and Launch](blueprints/02-kate-ubuntu-setup-and-launch.json) · 1 block · version 21
+- [01 - KATE Desktop Check](blueprints/01-kate-desktop-check.json) · 2 blocks · version 3
+- [02 - KATE Ubuntu Setup and Launch](blueprints/02-kate-ubuntu-setup-and-launch.json) · 2 blocks · version 28
 
 ### Workspace blocks it uses
 
-- [KATE Desktop Check](blocks/ws-kate-desktop-check) · version 1
-- [KATE Ubuntu Setup and Launch](blocks/ws-kate-ubuntu-setup-and-launch) · version 1
+- [KATE Desktop Check](blocks/ws-kate-desktop-check) · version 2
+- [KATE Desktop Console](blocks/ws-kate-desktop-console) · version 2
+- [KATE Ubuntu Setup and Launch](blocks/ws-kate-ubuntu-setup-and-launch) · version 7
 
-Keys pasted in blocks (secret settings) are not saved here. Datasets, results and the team stay in EsaSim.
+### Assets
+
+The files the project's views draw with (3D models, textures, sounds), in [assets/](assets/):
+
+- [covers/kate.webp](assets/covers/kate.webp) · 82 KB
+
+Keys pasted in blocks (secret settings) are not saved here, nor are the team and the results of runs.
