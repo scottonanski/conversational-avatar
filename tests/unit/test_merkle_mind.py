@@ -178,7 +178,8 @@ class MerkleMemeGraphTests(unittest.TestCase):
                         "commitment_action": "none",
                         "identity_action": "ratify",
                         "identity_token": "self.grounded_observer",
-                        "identity_text": "Confirmed across three reflections and an engine swap.",
+                        "identity_text": "Confirmed across turns 2 and 3 and an engine swap.",
+                        "identity_evidence_ids": ["E2", "E3"],
                     },
                 ],
             )

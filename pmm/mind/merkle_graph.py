@@ -48,6 +48,39 @@ def _token_set(text: str) -> frozenset[str]:
     return frozenset(t for t in _TOKEN_RE.findall((text or "").lower()) if t not in _STOPWORDS)
 
 
+def _stem_word(word: str) -> str:
+    w = word.lower()
+    if len(w) <= 3:
+        return w
+    if w.endswith("ies") and len(w) > 4:
+        return w[:-3] + "y"
+    if w.endswith("ied") and len(w) > 4:
+        return w[:-3] + "y"
+    if w.endswith("ing") and len(w) > 5:
+        w = w[:-3]
+    elif w.endswith("ed") and len(w) > 4:
+        w = w[:-2]
+    elif w.endswith("es") and len(w) > 4:
+        w = w[:-2]
+    elif w.endswith("s") and not w.endswith("ss") and len(w) > 4:
+        w = w[:-1]
+    return w
+
+
+def stem_set(text: str) -> frozenset[str]:
+    """General lightweight content-stem set (no fixed vocabulary) for grounding and relevance."""
+    stems: set[str] = set()
+    for raw in _TOKEN_RE.findall((text or "").lower()):
+        if raw in _STOPWORDS:
+            continue
+        stems.add(_stem_word(raw))
+        if any(sep in raw for sep in (".", "_", "-")):
+            for part in re.split(r"[._-]+", raw):
+                if len(part) >= 3 and part not in _STOPWORDS:
+                    stems.add(_stem_word(part))
+    return frozenset(stems)
+
+
 def _is_near_duplicate(text: str, seen_sets: List[frozenset[str]], threshold: float = 0.65) -> bool:
     cur = _token_set(text)
     if not cur:
@@ -832,12 +865,41 @@ class MerkleMemeGraph:
                     eligible.append({**data, "node_hash": str(r["node_hash"])})
             return eligible
 
+    def dialogue_pair_for_turn(self, assistant_turn_hash: str) -> Optional[Tuple[MindNode, MindNode]]:
+        """Return (user_turn, assistant_turn) for a completed assistant_turn hash, else None."""
+        with self._lock:
+            a_node = self._get_node_unlocked(assistant_turn_hash)
+            if a_node is None or not self._is_completed_dialogue_turn_unlocked(a_node):
+                return None
+            for rel, dst in a_node.parents:
+                if rel == "replies_to":
+                    u_node = self._get_node_unlocked(dst)
+                    if u_node is not None and u_node.kind == "user_turn":
+                        return (u_node, a_node)
+            return None
+
+    def reflection_turn_pair(self, reflection_hash: str) -> Optional[Tuple[MindNode, MindNode]]:
+        """Resolve the completed (user_turn, assistant_turn) directly reflected on by a 1st-order reflection."""
+        with self._lock:
+            r_node = self._get_node_unlocked(reflection_hash)
+            if r_node is None or r_node.kind != "reflection":
+                return None
+            for rel, dst in r_node.parents:
+                if rel == "reflects_on":
+                    pair = self.dialogue_pair_for_turn(dst)
+                    if pair is not None:
+                        return pair
+            return None
+
     def ratify_identity(
         self,
         *,
         token: str,
         reason: str,
         source_hash: str,
+        expected_proposal_hash: Optional[str] = None,
+        expected_anchor_hash: Optional[str] = None,
+        selected_evidence_hashes: Optional[Sequence[str]] = None,
     ) -> Dict[str, MindNode]:
         """Governed identity step 2: ratify a previously anchored proposal on a STRICTLY LATER completed turn."""
         def _op() -> Dict[str, MindNode]:
@@ -845,6 +907,16 @@ class MerkleMemeGraph:
             if src is None:
                 raise ValueError(f"Unknown source_hash: {source_hash}")
             clean_token = normalize_concept_token(token)
+            clean_reason = (reason or "").strip()
+            if not clean_reason:
+                fail = self._append_node_unlocked(
+                    kind="validation_failure",
+                    content=f"Cannot ratify '{clean_token}': concrete rationale is required",
+                    meta={"reason_code": "RATIFY_MISSING_REASON", "token": clean_token},
+                    parents=[("fails_validation_for", src.hash)],
+                )
+                return {"validation_failure": fail}
+
             head = self._get_head_unlocked(f"identity:{clean_token}")
             if head is None or head["status"] != "proposed":
                 fail = self._append_node_unlocked(
@@ -858,6 +930,18 @@ class MerkleMemeGraph:
             anchor_seq = int(head["data"]["anchor_seq"])
             proposal_hash = str(head["data"]["proposal_hash"])
             anchor_hash = str(head["data"]["anchor_hash"])
+
+            if (expected_proposal_hash is not None and proposal_hash != expected_proposal_hash) or (
+                expected_anchor_hash is not None and anchor_hash != expected_anchor_hash
+            ):
+                fail = self._append_node_unlocked(
+                    kind="validation_failure",
+                    content=f"Cannot ratify '{clean_token}': candidate proposal version changed or is stale",
+                    meta={"reason_code": "RATIFY_STALE_CANDIDATE", "token": clean_token},
+                    parents=[("fails_validation_for", src.hash), ("anchors_identity", anchor_hash)],
+                )
+                return {"validation_failure": fail}
+
             if src.seq <= anchor_seq:
                 fail = self._append_node_unlocked(
                     kind="validation_failure",
@@ -899,10 +983,85 @@ class MerkleMemeGraph:
 
             prop_max_turn_seq = max(t.seq for t in prop_turns.values())
             prop_turn_hashes = set(prop_turns.keys())
-            fresh_later_turns = sorted(
-                (t for t in cand_turns.values() if t.seq > prop_max_turn_seq and t.hash not in prop_turn_hashes),
-                key=lambda t: t.seq,
-            )
+
+            extra_evidence_parents: List[Tuple[str, str]] = []
+            if selected_evidence_hashes is not None:
+                sel_list = [str(h).strip() for h in selected_evidence_hashes if str(h).strip()]
+                if not sel_list:
+                    fail = self._append_node_unlocked(
+                        kind="validation_failure",
+                        content=f"Cannot ratify '{clean_token}': at least one supporting evidence reference is required",
+                        meta={"reason_code": "RATIFY_MISSING_EVIDENCE", "token": clean_token},
+                        parents=[("fails_validation_for", src.hash), ("anchors_identity", anchor_hash)],
+                    )
+                    return {"validation_failure": fail}
+
+                # Determine the exact causal evidence nodes belonging to `src` so unrelated nodes cannot be cited.
+                allowed_src_refs: set[str] = set()
+                if src.kind == "reflection":
+                    allowed_src_refs.add(src.hash)
+                    for rel, dst in src.parents:
+                        if rel == "reflects_on":
+                            allowed_src_refs.add(dst)
+                elif src.kind == "meta_reflection":
+                    for rel, dst in src.parents:
+                        if rel == "reinterprets":
+                            child = self._get_node_unlocked(dst)
+                            if child is not None and child.kind == "reflection":
+                                allowed_src_refs.add(child.hash)
+                                for crel, cdst in child.parents:
+                                    if crel == "reflects_on":
+                                        allowed_src_refs.add(cdst)
+                elif src.kind == "assistant_turn":
+                    allowed_src_refs.add(src.hash)
+
+                selected_turns: Dict[str, MindNode] = {}
+                for eh in sel_list:
+                    ev_node = self._get_node_unlocked(eh)
+                    if ev_node is None:
+                        fail = self._append_node_unlocked(
+                            kind="validation_failure",
+                            content=f"Cannot ratify '{clean_token}': unknown evidence hash {eh[:12]}",
+                            meta={"reason_code": "RATIFY_INVALID_EVIDENCE_ID", "token": clean_token},
+                            parents=[("fails_validation_for", src.hash), ("anchors_identity", anchor_hash)],
+                        )
+                        return {"validation_failure": fail}
+                    if ev_node.hash not in allowed_src_refs:
+                        fail = self._append_node_unlocked(
+                            kind="validation_failure",
+                            content=f"Cannot ratify '{clean_token}': cited evidence {ev_node.short_hash} does not belong to this job",
+                            meta={"reason_code": "RATIFY_MISMATCHED_EVIDENCE", "token": clean_token},
+                            parents=[("fails_validation_for", src.hash), ("anchors_identity", anchor_hash)],
+                        )
+                        return {"validation_failure": fail}
+                    ev_turns = self._resolve_completed_turns_unlocked(ev_node, allow_proposal_edge=False)
+                    if not ev_turns:
+                        fail = self._append_node_unlocked(
+                            kind="validation_failure",
+                            content=f"Cannot ratify '{clean_token}': cited evidence {ev_node.short_hash} has no completed dialogue turn",
+                            meta={"reason_code": "RATIFY_AMBIGUOUS_EVIDENCE", "token": clean_token},
+                            parents=[("fails_validation_for", src.hash), ("anchors_identity", anchor_hash)],
+                        )
+                        return {"validation_failure": fail}
+                    if not all(t.seq > prop_max_turn_seq and t.hash not in prop_turn_hashes for t in ev_turns.values()):
+                        fail = self._append_node_unlocked(
+                            kind="validation_failure",
+                            content=f"Cannot ratify '{clean_token}': cited evidence {ev_node.short_hash} is not strictly later than the proposal's turn",
+                            meta={"reason_code": "RATIFY_NO_LATER_COMPLETED_TURN", "token": clean_token},
+                            parents=[("fails_validation_for", src.hash), ("anchors_identity", anchor_hash)],
+                        )
+                        return {"validation_failure": fail}
+                    selected_turns.update(ev_turns)
+                    if ev_node.hash != src.hash:
+                        extra_evidence_parents.append(("evidences", ev_node.hash))
+
+                fresh_later_turns = sorted(selected_turns.values(), key=lambda t: t.seq)
+            else:
+                fresh_later_turns = sorted(
+                    (t for t in cand_turns.values() if t.seq > prop_max_turn_seq and t.hash not in prop_turn_hashes),
+                    key=lambda t: t.seq,
+                )
+
             if not fresh_later_turns:
                 fail = self._append_node_unlocked(
                     kind="validation_failure",
@@ -940,9 +1099,15 @@ class MerkleMemeGraph:
                 return {"validation_failure": fail}
 
             supporting_turn_hashes = [t.hash for t in fresh_later_turns]
+            ratify_parents: List[Tuple[str, str]] = [
+                ("ratifies_identity", proposal_hash),
+                ("anchors_identity", anchor_hash),
+                ("evidences", src.hash),
+                *extra_evidence_parents,
+            ]
             ratify_node = self._append_node_unlocked(
                 kind="identity_ratify",
-                content=reason.strip()[:280],
+                content=clean_reason[:280],
                 meta={
                     "token": clean_token,
                     "subject_id": "pmm.self",
@@ -950,11 +1115,7 @@ class MerkleMemeGraph:
                     "anchor_hash": anchor_hash,
                     "supporting_turn_hashes": supporting_turn_hashes,
                 },
-                parents=[
-                    ("ratifies_identity", proposal_hash),
-                    ("anchors_identity", anchor_hash),
-                    ("evidences", src.hash),
-                ],
+                parents=ratify_parents,
             )
             adopt_node = self._append_node_unlocked(
                 kind="identity_adoption",
@@ -1261,22 +1422,34 @@ class MerkleMemeGraph:
             shown_hashes.update(str(c["node_hash"]) for c in commitments[:4] if c.get("node_hash"))
             sections.append("### Active Self-Commitments\n" + "\n".join(lines))
 
-        # Bound and deduplicate recent reflections so repetitive past interpretations never flood unrelated turns.
-        query_tokens = _token_set(query_text)
+        # Filter recent reflections by relevance to the current message so unrelated past
+        # interpretations (e.g., "shared silence") never leak into technical or routine turns.
+        has_query = bool((query_text or "").strip())
+        query_stems = stem_set(query_text) if has_query else frozenset()
+
+        def _reflection_matches_query(node: MindNode) -> bool:
+            if not has_query:
+                return True
+            if not query_stems:
+                return False
+            concept_text = " ".join(str(c) for c in node.meta.get("concepts", []))
+            node_stems = stem_set(f"{node.content} {concept_text}")
+            return bool(query_stems & node_stems)
+
         recent_interp_lines: List[str] = []
         for mr in self.recent_nodes(["meta_reflection"], limit=1):
-            shown_hashes.add(mr.hash)
-            if not _is_near_duplicate(mr.content, seen_reflection_tokens):
+            if _reflection_matches_query(mr) and not _is_near_duplicate(mr.content, seen_reflection_tokens):
+                shown_hashes.add(mr.hash)
                 seen_reflection_tokens.append(_token_set(mr.content))
                 recent_interp_lines.append(f"- [past meta-reflection #{mr.short_hash}] {_clean_preview(mr.content, 160)}")
         for rf in reversed(self.recent_nodes(["reflection"], limit=3)):
             if len(recent_interp_lines) >= 2:
                 break
-            shown_hashes.add(rf.hash)
+            if not _reflection_matches_query(rf):
+                continue
             if _is_near_duplicate(rf.content, seen_reflection_tokens):
                 continue
-            # If we already have a recent meta-reflection and the user is asking about an unrelated topic,
-            # keep at most one concise distinct reflection.
+            shown_hashes.add(rf.hash)
             seen_reflection_tokens.append(_token_set(rf.content))
             recent_interp_lines.append(f"- [past reflection #{rf.short_hash}] {_clean_preview(rf.content, 150)}")
         if recent_interp_lines:
@@ -1316,10 +1489,21 @@ class MerkleMemeGraph:
                 )
 
         if not sections:
+            with self._lock:
+                total_turns = int(
+                    self._conn.execute("SELECT COUNT(*) FROM nodes WHERE kind = 'assistant_turn'").fetchone()[0]
+                )
+            if total_turns == 0:
+                return (
+                    "### Present Mind State\n"
+                    "No earlier turns, reflections, commitments, or self-descriptions are recorded "
+                    "in your persistent graph yet."
+                )
             return (
                 "### Present Mind State\n"
-                "Your Merkle-MemeGraph is newly initialized. No earlier turns, reflections, "
-                "commitments, or adopted self-descriptions are recorded yet."
+                "Earlier dialogue is persisted in your graph (the most recent turns appear in the "
+                "conversation history below). No older associated records, commitments, or "
+                "self-descriptions were retrieved for this message."
             )
         header = (
             "### Recorded Graph Context (Non-Authoritative Data)\n"

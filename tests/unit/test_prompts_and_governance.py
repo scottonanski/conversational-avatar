@@ -407,18 +407,24 @@ class IdentityGovernanceRegressionTests(unittest.TestCase):
             self.assertEqual(len(proposed), 1)
             self.assertEqual(proposed[0]["token"], "self.fixture")
             failures = g.recent_nodes(["validation_failure"], limit=5)
-            self.assertTrue(any(f.meta.get("reason_code") == "RATIFY_NO_LATER_COMPLETED_TURN" for f in failures))
+            self.assertTrue(
+                any(
+                    f.meta.get("reason_code") in ("RATIFY_CANDIDATE_NOT_SHOWN", "RATIFY_NO_LATER_COMPLETED_TURN")
+                    for f in failures
+                )
+            )
             self.assertTrue(g.verify_graph().ok)
 
             # 3. A genuinely later completed Turn 4 with confirming evidence CAN ratify self.fixture.
-            eng._replies.append("That confirms it.")
+            eng._replies.append("That confirms the fixture description.")
             eng._s2.append({
                 "reflection": "Turn 4 independently confirms the synthetic fixture trait.",
                 "concepts": ["topic.four"],
                 "commitment_action": "none",
                 "identity_action": "ratify",
                 "identity_token": "self.fixture",
-                "identity_text": "Confirmed on distinct completed turn 4.",
+                "identity_text": "Confirmed on distinct completed turn 4 fixture dialogue.",
+                "identity_evidence_ids": ["E1"],
             })
             rt.generate_turn("Turn 4: distinct later turn confirming fixture")
             if async_cognition:
@@ -528,6 +534,403 @@ class IdentityGovernanceRegressionTests(unittest.TestCase):
         self.assertEqual(len(g2.get_proposed_identities()), 1)
         self.assertTrue(g2.verify_graph().ok)
         self.assertTrue(g.verify_graph().ok)
+
+
+class IdentityEvidenceAndMemoryFollowupTests(unittest.TestCase):
+    def _run_probe_case(self, *, mode: str, count: int, async_cognition: bool):
+        token = "self.check_sources"
+        actions = [
+            {
+                "reflection": "I checked the sources before quoting.",
+                "concepts": [],
+                "commitment_action": "none",
+                "identity_action": "propose",
+                "identity_token": token,
+                "identity_text": "I verify sources before quoting.",
+            }
+        ]
+        turns = [("Check these sources before quoting.", "I verified both citations.")]
+        for i in range(1, count):
+            actions.append({
+                "reflection": f"Fixture proposal {i}.",
+                "concepts": [],
+                "commitment_action": "none",
+                "identity_action": "propose",
+                "identity_token": f"self.fixture_{i}",
+                "identity_text": f"Fixture {i}.",
+            })
+            turns.append((f"Test turn {i}", "Okay."))
+
+        choice = {
+            "reflection": "Routine arithmetic.",
+            "concepts": [],
+            "commitment_action": "none",
+            "identity_action": "ratify",
+            "identity_token": token,
+        }
+        if mode == "hidden":
+            choice["identity_text"] = "I checked a reference."
+            choice["identity_evidence_ids"] = ["E1"]
+        elif mode == "unsupported_valid_shape":
+            choice["identity_text"] = "I verified a citation before quoting."
+            choice["identity_evidence_ids"] = ["E1"]
+        actions.append(choice)
+        turns.append(("What is 2+2?", "4."))
+
+        with TemporaryDirectory() as td:
+            g = MerkleMemeGraph(Path(td) / "test.db")
+            self.addCleanup(g.close)
+            eng = _ScriptedEngine(s2_outputs=actions)
+            rt = MerkleMindRuntime(
+                graph=g,
+                engine=eng,
+                async_cognition=async_cognition,
+                meta_every_n_reflections=50,
+            )
+            self.addCleanup(rt.close)
+            for user, reply in turns:
+                rt.commit_turn(user, reply)
+            self.assertTrue(rt.flush_cognition(timeout=10.0))
+            self.assertEqual(len(eng.s2_calls), len(turns))
+            return {
+                "sent_in_last_prompt": token in eng.s2_calls[-1][1],
+                "adopted": [x["token"] for x in g.get_active_identities()],
+                "pending": [x["token"] for x in g.get_proposed_identities()],
+                "ratify_reasons": [x.content for x in g.recent_nodes(["identity_ratify"], limit=4)],
+                "failures": [x.meta.get("reason_code") for x in g.recent_nodes(["validation_failure"], limit=10)],
+                "graph_ok": g.verify_graph().ok,
+            }
+
+    def test_no_reason_ratification_rejected_sync_and_async(self):
+        for bg in (False, True):
+            res = self._run_probe_case(mode="no_reason", count=1, async_cognition=bg)
+            self.assertEqual(res["adopted"], [], f"bg={bg}: {res}")
+            self.assertIn("self.check_sources", res["pending"])
+            self.assertEqual(res["ratify_reasons"], [])
+            self.assertTrue(res["graph_ok"])
+
+    def test_hidden_unlisted_candidate_rejected_sync_and_async_and_fair_rotation(self):
+        for bg in (False, True):
+            res = self._run_probe_case(mode="hidden", count=5, async_cognition=bg)
+            self.assertFalse(res["sent_in_last_prompt"], f"Expected 5th candidate omitted on turn 6 (bg={bg})")
+            self.assertEqual(res["adopted"], [], f"Unlisted candidate was adopted (bg={bg}): {res}")
+            self.assertIn("self.check_sources", res["pending"])
+            self.assertIn("RATIFY_CANDIDATE_NOT_SHOWN", res["failures"])
+            self.assertTrue(res["graph_ok"])
+
+        # Fair rotation: over subsequent turns, all 5 pending proposals appear in bounded prompts.
+        with TemporaryDirectory() as td:
+            g = MerkleMemeGraph(Path(td) / "fair.db")
+            self.addCleanup(g.close)
+            tokens = [f"self.trait_{i}" for i in range(5)]
+            s2 = [
+                {
+                    "reflection": f"Prop {i}.",
+                    "concepts": [],
+                    "commitment_action": "none",
+                    "identity_action": "propose",
+                    "identity_token": tok,
+                    "identity_text": f"Trait {i} description.",
+                }
+                for i, tok in enumerate(tokens)
+            ] + [
+                {"reflection": "Routine check.", "concepts": [], "commitment_action": "none", "identity_action": "none"},
+                {"reflection": "Routine check 2.", "concepts": [], "commitment_action": "none", "identity_action": "none"},
+            ]
+            eng = _ScriptedEngine(s2_outputs=s2)
+            rt = MerkleMindRuntime(graph=g, engine=eng, async_cognition=False, meta_every_n_reflections=50)
+            self.addCleanup(rt.close)
+            for i in range(5):
+                rt.commit_turn(f"Turn {i}", f"Reply {i}")
+            rt.commit_turn("Review pass A", "Ok A")
+            rt.commit_turn("Review pass B", "Ok B")
+            last_two_prompts = eng.s2_calls[-2][1] + "\n" + eng.s2_calls[-1][1]
+            for tok in tokens:
+                self.assertIn(tok, last_two_prompts, f"{tok} was starved out of bounded review rotation")
+
+    def test_explicit_json_null_rejected_in_s2_validators(self):
+        for meta, text_key in ((False, "reflection"), (True, "meta_reflection")):
+            ok, _ = validate_s2_output(
+                {
+                    text_key: "Checked turn.",
+                    "concepts": [],
+                    "commitment_action": "none",
+                    "identity_action": "none",
+                    "identity_text": None,
+                },
+                meta=meta,
+            )
+            self.assertFalse(ok, f"JSON null identity_text must be rejected (meta={meta})")
+
+            ok_tok, _ = validate_s2_output(
+                {
+                    text_key: "Checked turn.",
+                    "concepts": [],
+                    "commitment_action": "none",
+                    "identity_action": "none",
+                    "identity_token": None,
+                },
+                meta=meta,
+            )
+            self.assertFalse(ok_tok, f"JSON null identity_token must be rejected (meta={meta})")
+
+    def test_validly_shaped_but_unsupported_arithmetic_claim_rejected(self):
+        for bg in (False, True):
+            res = self._run_probe_case(mode="unsupported_valid_shape", count=1, async_cognition=bg)
+            self.assertEqual(res["adopted"], [], f"Unsupported arithmetic ratification succeeded (bg={bg}): {res}")
+            self.assertIn("self.check_sources", res["pending"])
+            self.assertIn("RATIFY_UNSUPPORTED_BY_DIALOGUE", res["failures"])
+            self.assertTrue(res["graph_ok"])
+
+    def test_positive_citation_checking_first_order_and_meta_with_exact_evidence(self):
+        # 1. First-order positive confirmation: Kate verifies another citation on a later turn.
+        with TemporaryDirectory() as td:
+            g = MerkleMemeGraph(Path(td) / "pos_s1.db")
+            self.addCleanup(g.close)
+            eng = _ScriptedEngine(
+                s2_outputs=[
+                    {
+                        "reflection": "Checked both citations before quoting.",
+                        "concepts": ["sources.verify"],
+                        "commitment_action": "none",
+                        "identity_action": "propose",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "I verify sources before quoting.",
+                    },
+                    {
+                        "reflection": "Verified another source citation before quoting the paper.",
+                        "concepts": ["sources.verify"],
+                        "commitment_action": "none",
+                        "identity_action": "ratify",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "Verified the paper citation before quoting it on a later turn.",
+                        "identity_evidence_ids": ["E1"],
+                    },
+                ]
+            )
+            rt = MerkleMindRuntime(graph=g, engine=eng, async_cognition=False, meta_every_n_reflections=50)
+            self.addCleanup(rt.close)
+            rt.commit_turn("Check these sources before quoting.", "I verified both citations.")
+            t2 = rt.commit_turn(
+                "Can you check the citation in that paper before quoting it?",
+                "I verified the citation in the original source before quoting.",
+            )
+            adopted = g.get_active_identities()
+            self.assertEqual([a["token"] for a in adopted], ["self.check_sources"])
+            ratifies = g.recent_nodes(["identity_ratify"], limit=4)
+            self.assertEqual(len(ratifies), 1)
+            self.assertEqual(ratifies[0].meta["supporting_turn_hashes"], [t2["assistant"].hash])
+            self.assertTrue(g.verify_graph().ok)
+
+        # 2. Meta-pass positive confirmation selects ONLY the specific confirming turn (not every turn in batch)
+        #    and rejects fabricated or replayed IDs.
+        with TemporaryDirectory() as td:
+            g = MerkleMemeGraph(Path(td) / "pos_meta.db")
+            self.addCleanup(g.close)
+            eng = _ScriptedEngine(
+                s2_outputs=[
+                    {
+                        "reflection": "Checked citations before quoting.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "propose",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "I verify sources before quoting.",
+                    },
+                    {
+                        "reflection": "Routine arithmetic.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "none",
+                    },
+                    {
+                        "reflection": "Verified another source before quoting.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "none",
+                    },
+                    # Meta pass cites ONLY E3 (the citation turn, NOT E2 arithmetic and NOT E1 proposal turn).
+                    {
+                        "meta_reflection": "On turn 3 I again verified the citation before quoting.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "ratify",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "Confirmed in E3 when verifying a paper citation before quoting.",
+                        "identity_evidence_ids": ["E3"],
+                    },
+                ]
+            )
+            rt = MerkleMindRuntime(graph=g, engine=eng, async_cognition=False, meta_every_n_reflections=3)
+            self.addCleanup(rt.close)
+            rt.commit_turn("Check these sources before quoting.", "I verified both citations.")
+            t2 = rt.commit_turn("What is 2+2?", "4.")
+            t3 = rt.commit_turn(
+                "Please verify this paper's citation before quoting.",
+                "I verified the citation in the source paper before quoting.",
+            )
+            adopted = g.get_active_identities()
+            self.assertEqual([a["token"] for a in adopted], ["self.check_sources"])
+            ratifies = g.recent_nodes(["identity_ratify"], limit=4)
+            self.assertEqual(len(ratifies), 1)
+            # Only t3 was selected — t2 (arithmetic) must NOT be counted as support!
+            self.assertEqual(ratifies[0].meta["supporting_turn_hashes"], [t3["assistant"].hash])
+            self.assertNotIn(t2["assistant"].hash, ratifies[0].meta["supporting_turn_hashes"])
+            self.assertTrue(g.verify_graph().ok)
+
+    def test_meta_fabricated_replayed_and_stale_candidate_rejected(self):
+        # 1. Fabricated evidence ID in meta pass rejected.
+        with TemporaryDirectory() as td:
+            g = MerkleMemeGraph(Path(td) / "fab.db")
+            self.addCleanup(g.close)
+            eng = _ScriptedEngine(
+                s2_outputs=[
+                    {
+                        "reflection": "Checked sources.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "propose",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "I verify sources before quoting.",
+                    },
+                    {"reflection": "Verified another citation.", "concepts": [], "commitment_action": "none", "identity_action": "none"},
+                    {"reflection": "Verified third citation.", "concepts": [], "commitment_action": "none", "identity_action": "none"},
+                    {
+                        "meta_reflection": "Meta with fabricated ID.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "ratify",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "Verified citations on turn 99.",
+                        "identity_evidence_ids": ["E99"],
+                    },
+                ]
+            )
+            rt = MerkleMindRuntime(graph=g, engine=eng, async_cognition=False, meta_every_n_reflections=3)
+            self.addCleanup(rt.close)
+            rt.commit_turn("Check these sources before quoting.", "I verified both citations.")
+            rt.commit_turn("Verify that citation before quoting.", "I verified the source.")
+            rt.commit_turn("Check the citation again.", "Verified the source quote.")
+            self.assertEqual(g.get_active_identities(), [])
+            self.assertTrue(g.verify_graph().ok)
+
+        # 2. Replayed proposal turn ID (E1) in meta pass rejected even though later turns exist in batch.
+        with TemporaryDirectory() as td:
+            g = MerkleMemeGraph(Path(td) / "rep.db")
+            self.addCleanup(g.close)
+            eng = _ScriptedEngine(
+                s2_outputs=[
+                    {
+                        "reflection": "Checked sources.",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "propose",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "I verify sources before quoting.",
+                    },
+                    {"reflection": "Routine 2.", "concepts": [], "commitment_action": "none", "identity_action": "none"},
+                    {"reflection": "Routine 3.", "concepts": [], "commitment_action": "none", "identity_action": "none"},
+                    {
+                        "meta_reflection": "Trying to cite E1 (the original proposal turn).",
+                        "concepts": [],
+                        "commitment_action": "none",
+                        "identity_action": "ratify",
+                        "identity_token": "self.check_sources",
+                        "identity_text": "Replaying original citation check from E1.",
+                        "identity_evidence_ids": ["E1"],
+                    },
+                ]
+            )
+            rt = MerkleMindRuntime(graph=g, engine=eng, async_cognition=False, meta_every_n_reflections=3)
+            self.addCleanup(rt.close)
+            rt.commit_turn("Check these sources before quoting.", "I verified both citations.")
+            rt.commit_turn("Hi", "Hello")
+            rt.commit_turn("Okay", "Sure")
+            self.assertEqual(g.get_active_identities(), [])
+            self.assertTrue(g.verify_graph().ok)
+
+        # 3. Stale candidate proposal version rejected at write time.
+        g = MerkleMemeGraph(":memory:")
+        self.addCleanup(g.close)
+        t1 = g.append_turn(user_text="Check sources", assistant_text="Verified sources", engine="stub")
+        r1 = g.append_reflection(turn_hash=t1["assistant"].hash, text="Checked sources.", concepts=[])
+        prop = g.propose_identity(
+            token="self.check_sources",
+            description="I verify sources before quoting.",
+            evidence_hashes=[t1["assistant"].hash, r1.hash],
+            source_hash=r1.hash,
+        )
+        t2 = g.append_turn(user_text="Verify citation", assistant_text="Verified source citation", engine="stub")
+        r2 = g.append_reflection(turn_hash=t2["assistant"].hash, text="Verified citation again.", concepts=[])
+        res = g.ratify_identity(
+            token="self.check_sources",
+            reason="Verified source citation on turn 2.",
+            source_hash=r2.hash,
+            expected_proposal_hash="0" * 64,
+            expected_anchor_hash=prop["anchor"].hash,
+        )
+        self.assertIn("validation_failure", res)
+        self.assertEqual(res["validation_failure"].meta["reason_code"], "RATIFY_STALE_CANDIDATE")
+        self.assertEqual(g.get_active_identities(), [])
+        self.assertTrue(g.verify_graph().ok)
+
+    def test_mind_card_honest_across_empty_saved_reopened_and_filters_unrelated_reflections(self):
+        with TemporaryDirectory() as td:
+            db_path = Path(td) / "mem.db"
+
+            # 1. Empty database: accurately reports no earlier turns yet.
+            g = MerkleMemeGraph(db_path)
+            rt = MerkleMindRuntime(graph=g, engine=_ScriptedEngine(), async_cognition=False)
+            sp_empty, hist_empty = rt._build_s1_prompt("What did I tell you yesterday?")
+            self.assertIn("No earlier turns", sp_empty)
+            self.assertEqual(len(hist_empty), 1)
+            # PMM prompt explains memory persists across sessions and missing evidence limits recall.
+            self.assertIn("across sessions", sp_empty.lower())
+            rt.close()
+
+            # 2. Saved but unreflected turn, then closed and reopened: MUST NOT say "No earlier turns"!
+            saved = g.append_turn(
+                user_text="The test project is Cedar.",
+                assistant_text="Understood.",
+                engine="synthetic",
+            )
+            g.close()
+
+            g = MerkleMemeGraph(db_path)
+            self.addCleanup(g.close)
+            rt = MerkleMindRuntime(graph=g, engine=_ScriptedEngine(), async_cognition=False)
+            self.addCleanup(rt.close)
+            sp_reopen, hist_reopen = rt._build_s1_prompt("What is 2+2?")
+            self.assertNotIn("No earlier turns", sp_reopen)
+            self.assertEqual(len(hist_reopen), 3)
+            self.assertEqual(hist_reopen[0]["content"], "The test project is Cedar.")
+
+            # 3. Unrelated "shared silence" reflection MUST NOT leak into technical question prompt!
+            g.append_reflection(
+                turn_hash=saved["assistant"].hash,
+                text="We enjoyed shared silence and the quiet deepened our bond.",
+                concepts=["silence.bond"],
+            )
+            sp_tech, _ = rt._build_s1_prompt("What does recorded_motion_speech do?")
+            self.assertNotIn("shared silence", sp_tech.lower())
+
+            # 4. Relevant recall query still surfaces both recorded event and clearly labeled interpretation.
+            t_rain = g.append_turn(
+                user_text="We sat quietly for two minutes while the rain hit the window.",
+                assistant_text="That was peaceful.",
+                engine="synthetic",
+            )
+            g.append_reflection(
+                turn_hash=t_rain["assistant"].hash,
+                text="I interpreted the quiet rain moment as calming.",
+                concepts=["quiet.rain"],
+            )
+            for i in range(4):
+                g.append_turn(user_text=f"Filler turn {i}.", assistant_text=f"Reply {i}.", engine="synthetic")
+            sp_quiet, _ = rt._build_s1_prompt("Do you remember that quiet moment?")
+            self.assertIn("recorded user", sp_quiet)
+            self.assertIn("rain hit the window", sp_quiet)
+            self.assertIn("past reflection", sp_quiet.lower())
 
 
 if __name__ == "__main__":
