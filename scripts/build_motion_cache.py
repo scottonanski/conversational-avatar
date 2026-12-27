@@ -114,7 +114,8 @@ def select_neutral_frame(valid: np.ndarray, scores: np.ndarray, names: list[str]
 def build_cache(
     *,
     videos_dir: Path,
-    motion_dir: Path,
+    motion_dir: Path | None = None,
+    source_cache: Path | None = None,
     output_path: Path,
     portrait_path: Path | None = None,
     checkpoint_path: Path | None = None,
@@ -125,6 +126,9 @@ def build_cache(
     from fast_float.core.options import InferenceOptions
     from app.animation.stateful_float import StatefulFLOAT
 
+    if motion_dir is None and source_cache is None:
+        raise ValueError("Provide either --motion-dir or --source-cache to rebuild the motion cache.")
+
     t_start = time.perf_counter()
     cfg = settings()
     p_path = portrait_path if portrait_path is not None else (ROOT / cfg["animation"]["portrait"])
@@ -134,10 +138,29 @@ def build_cache(
     if not c_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {c_path}")
 
-    sources_path = motion_dir / "raw/sources.json"
-    sources = json.loads(sources_path.read_text(encoding="utf-8"))
-    video_sources = [s for s in sources if s["fps"] is not None]
-    ref16_source = next((s for s in sources if s["id"] == 16), None)
+    existing_payload: dict[str, Any] | None = None
+    existing_meta: dict[str, Any] | None = None
+    if motion_dir is not None:
+        sources_path = motion_dir / "raw/sources.json"
+        sources = json.loads(sources_path.read_text(encoding="utf-8"))
+        video_sources = [s for s in sources if s["fps"] is not None]
+        ref16_source = next((s for s in sources if s["id"] == 16), None)
+    else:
+        assert source_cache is not None
+        with np.load(source_cache, allow_pickle=False) as d_prev:
+            existing_payload = {k: d_prev[k] for k in d_prev.files}
+        existing_meta = json.loads(str(existing_payload["meta_json"].item()))
+        video_sources = [
+            {
+                "id": int(c["id"]),
+                "file": c.get("zip_file") or c["local_file"],
+                "local_file": c["local_file"],
+                "sha256": c["sha256"],
+                "fps": NATIVE_FPS,
+            }
+            for c in existing_meta["clips"]
+        ]
+        ref16_source = None
     assert len(video_sources) == 16, f"Expected 16 video sources, found {len(video_sources)}"
 
     # Index local media files strictly by SHA-256
@@ -154,7 +177,7 @@ def build_cache(
             mismatches.append({"id": s["id"], "file": s["file"], "sha256": s["sha256"], "reason": "missing_sha256"})
             raise FileNotFoundError(f"Source SHA-256 not found in {videos_dir}: id={s['id']} ({s['file']})")
         # Prefer filename stem match when duplicates share SHA-256 (e.g. kate-vowls.mp4 and vowels.mp4)
-        want_stem = s["file"].split("(")[0].strip().lower()
+        want_stem = Path(s.get("local_file") or s["file"].split("(")[0].strip()).stem.lower()
         chosen = next((m for m in matches if m.stem.lower() == want_stem), matches[0])
         matched_videos.append((s, chosen))
 
@@ -171,12 +194,16 @@ def build_cache(
         })
 
     # Verify quarantined profile retry archive without mixing into primary tracks
-    retry_path = motion_dir / "raw/profile_retry.npz"
-    if retry_path.is_file():
-        retry_npz = np.load(retry_path, allow_pickle=False)
-        retry_indices = np.asarray(retry_npz["index"], dtype=np.int32)
+    if motion_dir is not None:
+        retry_path = motion_dir / "raw/profile_retry.npz"
+        if retry_path.is_file():
+            retry_npz = np.load(retry_path, allow_pickle=False)
+            retry_indices = np.asarray(retry_npz["index"], dtype=np.int32)
+        else:
+            retry_indices = np.empty(0, dtype=np.int32)
     else:
-        retry_indices = np.empty(0, dtype=np.int32)
+        assert existing_payload is not None
+        retry_indices = np.asarray(existing_payload["profile_retry_indices"], dtype=np.int32)
 
     # Set up Fast-FLOAT DataProcessor (for reference crop + fixed take anchor crop)
     opt, _ = InferenceOptions().initialize(argparse.ArgumentParser()).parse_known_args([])
@@ -216,53 +243,79 @@ def build_cache(
 
     for s, vid_path in matched_videos:
         cid = int(s["id"])
-        npz_path = motion_dir / f"raw/{cid:02d}.npz"
-        d = np.load(npz_path, allow_pickle=False)
-        ts = np.asarray(d["timestamps"], dtype=np.float64)
-        valid = np.asarray(d["valid"], dtype=bool)
-        scores = np.asarray(d["scores"], dtype=np.float32)
-        mats = np.asarray(d["matrices"], dtype=np.float32)
-        names = d["names"].tolist()
-        if score_names is None:
-            score_names = names
-        assert score_names == names
-        assert len(ts) == 145 and np.allclose(ts, np.arange(145) / NATIVE_FPS, atol=1e-6)
+        if motion_dir is not None:
+            npz_path = motion_dir / f"raw/{cid:02d}.npz"
+            d = np.load(npz_path, allow_pickle=False)
+            ts = np.asarray(d["timestamps"], dtype=np.float64)
+            valid = np.asarray(d["valid"], dtype=bool)
+            scores = np.asarray(d["scores"], dtype=np.float32)
+            mats = np.asarray(d["matrices"], dtype=np.float32)
+            names = d["names"].tolist()
+            if score_names is None:
+                score_names = names
+            assert score_names == names
+            assert len(ts) == 145 and np.allclose(ts, np.arange(145) / NATIVE_FPS, atol=1e-6)
+            euler = np.full((145, 3), np.nan, dtype=np.float32)
+            euler[valid] = Rotation.from_matrix(mats[valid, :3, :3]).as_euler("xyz", degrees=True).astype(np.float32)
+            ni = select_neutral_frame(valid, scores, names, euler)
+            bl = 0.5 * (scores[:, names.index("eyeBlinkLeft")] + scores[:, names.index("eyeBlinkRight")])
+            bl_vel = np.full(145, np.nan, dtype=np.float32)
+            bl_vel[1:] = np.diff(bl) / np.diff(ts)
+            jaw = scores[:, names.index("jawOpen")]
+            smile = 0.5 * (scores[:, names.index("mouthSmileLeft")] + scores[:, names.index("mouthSmileRight")])
+            brow = scores[:, names.index("browInnerUp")]
+            all_scores_full[cid] = scores
+        else:
+            assert existing_payload is not None
+            ts = np.asarray(existing_payload["timestamps"][cid], dtype=np.float64)
+            valid = np.asarray(existing_payload["valid"][cid], dtype=bool)
+            euler = np.asarray(existing_payload["euler_deg"][cid], dtype=np.float32)
+            ni = int(existing_payload["neutral_indices"][cid])
+            bl = np.asarray(existing_payload["blink_avg"][cid], dtype=np.float32)
+            bl_vel = np.asarray(existing_payload["blink_vel"][cid], dtype=np.float32)
+            jaw = np.asarray(existing_payload["jaw_open"][cid], dtype=np.float32)
+            smile = np.asarray(existing_payload["smile_avg"][cid], dtype=np.float32)
+            brow = np.asarray(existing_payload["brow_up"][cid], dtype=np.float32)
+            assert len(ts) == 145 and np.allclose(ts, np.arange(145) / NATIVE_FPS, atol=1e-6)
 
-        cap = cv2.VideoCapture(str(vid_path))
-        if not cap.isOpened():
-            raise RuntimeError(f"Failed to open video {vid_path}")
-        fps = float(cap.get(cv2.CAP_PROP_FPS))
+        # Prefer extracted PNG frames in videos_dir/frames/<stem>/ when all 145 exist, else decode MP4
+        extracted_dir = videos_dir / "frames" / vid_path.stem
+        extracted_pngs = sorted(extracted_dir.glob("frame_*.png")) if extracted_dir.is_dir() else []
         frames: list[np.ndarray] = []
-        while True:
-            ret, bgr = cap.read()
-            if not ret:
-                break
-            frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-        cap.release()
+        if len(extracted_pngs) == 145:
+            for fp in extracted_pngs:
+                bgr = cv2.imread(str(fp))
+                if bgr is None:
+                    raise RuntimeError(f"Unreadable extracted frame {fp}")
+                frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            frame_source = f"frames/{vid_path.stem}"
+        else:
+            cap = cv2.VideoCapture(str(vid_path))
+            if not cap.isOpened():
+                raise RuntimeError(f"Failed to open video {vid_path}")
+            fps = float(cap.get(cv2.CAP_PROP_FPS))
+            while True:
+                ret, bgr = cap.read()
+                if not ret:
+                    break
+                frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            cap.release()
+            assert abs(fps - NATIVE_FPS) < 1e-2, f"Clip {cid}: unexpected fps {fps}"
+            frame_source = vid_path.name
         assert len(frames) == 145, f"Clip {cid}: expected 145 decoded frames, got {len(frames)}"
         assert frames[0].shape[:2] == (544, 544), f"Clip {cid}: unexpected shape {frames[0].shape}"
-        assert abs(fps - NATIVE_FPS) < 1e-2, f"Clip {cid}: unexpected fps {fps}"
 
-        euler = np.full((145, 3), np.nan, dtype=np.float32)
-        euler[valid] = Rotation.from_matrix(mats[valid, :3, :3]).as_euler("xyz", degrees=True).astype(np.float32)
-        ni = select_neutral_frame(valid, scores, names, euler)
         box = detect_fixed_crop_box(frames[ni], dp.fa)
         cropped = [apply_fixed_crop(fr, box, 512) for fr in frames]
-
-        # Compute blink + velocity (backward difference per second, matching velocity.csv)
-        bl = 0.5 * (scores[:, names.index("eyeBlinkLeft")] + scores[:, names.index("eyeBlinkRight")])
-        bl_vel = np.full(145, np.nan, dtype=np.float32)
-        bl_vel[1:] = np.diff(bl) / np.diff(ts)
 
         all_timestamps[cid] = ts
         all_valid[cid] = valid
         all_euler[cid] = euler
         all_blink[cid] = bl
         all_blink_vel[cid] = bl_vel
-        all_jaw[cid] = scores[:, names.index("jawOpen")]
-        all_smile[cid] = 0.5 * (scores[:, names.index("mouthSmileLeft")] + scores[:, names.index("mouthSmileRight")])
-        all_brow[cid] = scores[:, names.index("browInnerUp")]
-        all_scores_full[cid] = scores
+        all_jaw[cid] = jaw
+        all_smile[cid] = smile
+        all_brow[cid] = brow
         neutral_indices[cid] = ni
         crop_boxes.append(list(box))
         cropped_takes.append(cropped)
@@ -274,6 +327,7 @@ def build_cache(
             "id": cid,
             "name": vid_path.stem,
             "local_file": vid_path.name,
+            "frame_source": frame_source,
             "zip_file": s["file"],
             "sha256": s["sha256"],
             "held_out": cid in held_out_clip_ids,
@@ -334,20 +388,25 @@ def build_cache(
     torch.cuda.empty_cache()
 
     # Fit 20-D mouth-nullspace projector STRICTLY on non-held-out clips (excluding held_out_clip_ids)
-    assert score_names is not None
-    mouth_cols = [i for i, n in enumerate(score_names) if n.startswith(("jaw", "mouth"))]
-    X_rows, Ym_rows = [], []
-    for cid in range(16):
-        if cid in held_out_clip_ids:
-            continue
-        v = all_valid[cid]
-        X_rows.append(all_delta_alpha[cid, v])
-        Ym_rows.append(all_scores_full[cid, v][:, mouth_cols])
-    X = np.vstack(X_rows)
-    Ym = np.vstack(Ym_rows)
-    Wm = np.linalg.solve(X.T @ X + 1e-2 * np.eye(20), X.T @ Ym)
-    U_m, S_m, _ = np.linalg.svd(Wm, full_matrices=True)
-    mouth_null_P = (U_m[:, 8:] @ U_m[:, 8:].T).astype(np.float32)  # drops top-8 mouth dirs (~99.4% variance)
+    if score_names is not None:
+        mouth_cols = [i for i, n in enumerate(score_names) if n.startswith(("jaw", "mouth"))]
+        X_rows, Ym_rows = [], []
+        for cid in range(16):
+            if cid in held_out_clip_ids:
+                continue
+            v = all_valid[cid]
+            X_rows.append(all_delta_alpha[cid, v])
+            Ym_rows.append(all_scores_full[cid, v][:, mouth_cols])
+        X = np.vstack(X_rows)
+        Ym = np.vstack(Ym_rows)
+        Wm = np.linalg.solve(X.T @ X + 1e-2 * np.eye(20), X.T @ Ym)
+        U_m, S_m, _ = np.linalg.svd(Wm, full_matrices=True)
+        mouth_null_P = (U_m[:, 8:] @ U_m[:, 8:].T).astype(np.float32)  # drops top-8 mouth dirs (~99.4% variance)
+        mouth_svals = [round(float(x), 5) for x in S_m[:10]]
+    else:
+        assert existing_payload is not None and existing_meta is not None
+        mouth_null_P = np.asarray(existing_payload["mouth_null_P"], dtype=np.float32)
+        mouth_svals = list(existing_meta.get("mouth_jacobian_singular_values", []))
 
     # Assert complete 2,320-record timestamp representation
     total_frames = int(all_timestamps.size)
@@ -373,7 +432,8 @@ def build_cache(
         "held_out_clip_ids": list(held_out_clip_ids),
         "max_reliable_yaw_deg": MAX_RELIABLE_YAW_DEG,
         "mouth_nullspace_dropped_dims": 8,
-        "mouth_jacobian_singular_values": [round(float(x), 5) for x in S_m[:10]],
+        "mouth_jacobian_singular_values": mouth_svals,
+        "source_videos_dir": str(videos_dir),
         "source_mismatches": mismatches,
         "quarantined_profile_retry": {
             "clip_id": 10,
@@ -413,8 +473,9 @@ def build_cache(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build K.A.T.E.'s offline full-resolution recorded motion cache.")
-    parser.add_argument("--videos-dir", type=Path, required=True, help="Directory containing source MP4 videos.")
-    parser.add_argument("--motion-dir", type=Path, required=True, help="Extracted KATE-Motion directory (raw/sources.json, raw/00..16.npz).")
+    parser.add_argument("--videos-dir", type=Path, required=True, help="Directory containing source MP4 videos (and optional frames/<stem>/frame_*.png).")
+    parser.add_argument("--motion-dir", type=Path, default=None, help="Extracted KATE-Motion directory (raw/sources.json, raw/00..16.npz).")
+    parser.add_argument("--source-cache", type=Path, default=None, help="Existing verified motion_cache.npz supplying tracking telemetry when --motion-dir is omitted.")
     parser.add_argument("--output", type=Path, default=ROOT / DEFAULT_CACHE_REL, help="Output .npz cache path (kept outside Git).")
     parser.add_argument("--portrait", type=Path, default=None, help="Override portrait image path (defaults to settings.toml).")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Override float.pth path.")
@@ -423,6 +484,7 @@ def main() -> int:
     meta = build_cache(
         videos_dir=args.videos_dir,
         motion_dir=args.motion_dir,
+        source_cache=args.source_cache,
         output_path=args.output,
         portrait_path=args.portrait,
         checkpoint_path=args.checkpoint,

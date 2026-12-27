@@ -597,9 +597,14 @@ class Coordinator:
                             turn.idle_prefetched = True
                             hub = self._idle_bank.hub_carry
                             post_intent = getattr(turn, "post_speech_intent", "neutral")
-                            n_br = 52 if (post_intent in ("amused", "warm") and self._recorded_motion is not None and hub is not None) else (
-                                30 if post_intent in ("amused", "warm") else 25
-                            )
+                            if post_intent in ("amused", "warm", "joyful") and self._recorded_motion is not None and hub is not None:
+                                n_br = 52
+                            elif post_intent == "empathetic" and self._recorded_motion is not None and hub is not None:
+                                n_br = 40
+                            elif post_intent in ("amused", "warm", "joyful"):
+                                n_br = 30
+                            else:
+                                n_br = 25
                             job = ("bridge", n_br, 15, carry,
                                    hub["prev_x"] if hub is not None else None, (turn, post_intent))
                         elif self.state == "listening" and self._idle_bank.hub_carry is None:
@@ -666,7 +671,7 @@ class Coordinator:
                         bridge_turn, bridge_intent = spec
                         emo_arg = "neutral"
                         e_cfg = 0.90
-                        if (bridge_intent in ("amused", "warm")
+                        if (bridge_intent in ("amused", "warm", "joyful", "empathetic")
                                 and self._recorded_motion is not None
                                 and isinstance(carry, dict) and "prev_x" in carry
                                 and target_tail is not None):
@@ -683,7 +688,7 @@ class Coordinator:
                                     post_info["source_range_24"], post_info["n_frames25"],
                                     post_info["intent"], post_info["scale"],
                                 )
-                        elif bridge_intent in ("amused", "warm"):
+                        elif bridge_intent in ("amused", "warm", "joyful"):
                             emo_arg = torch.tensor((0.0, 0.0, 0.0, 0.40, 0.60, 0.0, 0.0), dtype=torch.float32)
                             e_cfg = 1.00
                     elif spec is not None and kind == "clip":
@@ -1101,7 +1106,7 @@ class Coordinator:
                 )
                 if plan.post_speech_intent == "empathetic":
                     turn.post_speech_intent = "empathetic"
-                elif plan.post_speech_intent in ("amused", "warm") and turn.post_speech_intent != "empathetic":
+                elif plan.post_speech_intent in ("amused", "warm", "joyful") and turn.post_speech_intent != "empathetic":
                     turn.post_speech_intent = plan.post_speech_intent
 
                 # Incremental streaming delivery on part 0: start playback safely once the
@@ -1302,7 +1307,7 @@ class Coordinator:
                 turn.id, slot_now, turn.handoff_slot, turn.handoff_clip,
                 pose_diff, time.monotonic() - self._clock_start,
             )
-            if turn.post_speech_intent in ("amused", "warm"):
+            if turn.post_speech_intent in ("amused", "warm", "joyful"):
                 self._idle_bank.set_preferred_expression("warm")
             self._reset_idle()
             try:

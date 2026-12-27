@@ -436,23 +436,38 @@ class RecordedMotionLibrary:
             ("rec_subtle_micro_a", "listening", "calm", 5, 72, 0, (0, 76)),
             ("rec_subtle_micro_b", "listening", "warm", 5, 72, 72, (68, 145)),
             ("rec_calm_return_a", "listening", "calm", 9, 54, 88, (84, 145)),
+            # Clip 14 (Head movements) gentle attentive nod & camera-facing settle (excludes f26..123 swings)
+            ("rec_head_nod_a", "listening", "warm", 14, 24, 0, (0, 26)),
+            ("rec_head_settle_a", "listening", "attentive", 14, 20, 124, (124, 145)),
             # Source 02 gentle closed-mouth warm smile (kept strictly separate from f>=24 open grin)
             ("rec_warm_calm_a", "listening", "warm", 2, 22, 0, (0, 23)),
             # Actual thinking pauses ONLY (never selected during hearing_user; returns near camera)
             ("rec_think_up_a", "thinking", "thoughtful", 9, 76, 18, (16, 106)),
             ("rec_think_brow_a", "thinking", "thoughtful", 0, 50, 62, (62, 114)),
+            # Clip 01 (Head turning right), Clip 10 (Head turning left), Clip 04 (Looking down):
+            # strictly eyes-open camera-returning stretches (zero profile occlusion, zero low-lid droop)
+            ("rec_think_orient_right_a", "thinking", "thoughtful", 1, 30, 114, (112, 145)),
+            ("rec_think_orient_left_a", "thinking", "thoughtful", 10, 20, 124, (123, 145)),
+            ("rec_think_recover_a", "thinking", "thoughtful", 4, 28, 115, (114, 145)),
             # Source 02 dedicated expression intervals (post-speech reactions & contextual beats)
             ("rec_expr_warm_smile", "reaction", "warm_smile", 2, 22, 0, (0, 23)),
             ("rec_expr_happy_grin", "reaction", "happy", 2, 42, 20, (18, 64)),
             ("rec_expr_brow_concern", "reaction", "concerned", 2, 34, 68, (66, 104)),
-            # Screened speech upper-face overlay pool (diverse subranges; zero Clip 00 [0..60] sweep)
+            # Screened speech upper-face overlay pool (strictly mouth-nullspace projected; zero Clip 00 [0..61] sweep)
             ("rec_sp_listen_early", "speech_overlay", "calm", 3, 96, 0, (0, 104)),
             ("rec_sp_listen_late", "speech_overlay", "warm", 3, 96, 48, (40, 145)),
-            ("rec_sp_subtle_early", "speech_overlay", "calm", 5, 96, 0, (0, 104)),
-            ("rec_sp_subtle_late", "speech_overlay", "warm", 5, 96, 48, (40, 145)),
+            ("rec_sp_subtle_early", "speech_overlay", "calm", 5, 70, 0, (0, 74)),
+            ("rec_sp_subtle_late", "speech_overlay", "warm", 5, 70, 72, (70, 145)),
             ("rec_sp_eye_calm", "speech_overlay", "attentive", 0, 48, 64, (62, 114)),
             ("rec_sp_warm_upper", "speech_overlay", "amused", 2, 46, 0, (0, 58)),
             ("rec_sp_concern_upper", "speech_overlay", "concerned", 2, 34, 68, (66, 104)),
+            # Articulation clips (06, 08, 11, 12, 15): camera-facing steady-gaze upper-face blinks &
+            # cheek/eye micro-motion during speech (mouth/jaw removed by mouth_null_P)
+            ("rec_sp_artic_cons", "speech_overlay", "attentive", 6, 116, 0, (0, 124)),
+            ("rec_sp_artic_vowel_a", "speech_overlay", "calm", 8, 96, 0, (0, 104)),
+            ("rec_sp_artic_jaw", "speech_overlay", "calm", 11, 116, 0, (0, 124)),
+            ("rec_sp_artic_diph", "speech_overlay", "warm", 12, 116, 0, (0, 124)),
+            ("rec_sp_artic_vowel_b", "speech_overlay", "calm", 15, 96, 48, (44, 145)),
         ]
         for name, mood, expr_tag, cid, target_len, pref, bounds in candidates:
             intervals = split_reliable_intervals(
@@ -506,12 +521,20 @@ class RecordedMotionLibrary:
         total_frames: int = 52,
     ) -> tuple[np.ndarray, dict[str, Any]] | None:
         """Build a smooth forward post-speech expression trajectory (e.g., gentle closed-mouth
-        smile developing after a joke punchline and settling gently onto the calm hub).
+        smile after a joke, fuller joyful smile on celebration, or subtle compassionate brow beat
+        after empathetic turns) settling cleanly onto the calm hub.
         """
         norm_intent = (intent or "").strip().lower()
-        if norm_intent not in ("amused", "warm"):
+        intent_map = {
+            "amused": ("warm_smile", 0.88, 52),
+            "warm": ("warm_smile", 0.65, 48),
+            "joyful": ("happy", 0.75, 52),
+            "empathetic": ("concerned", 0.40, 40),
+        }
+        if norm_intent not in intent_map:
             return None
-        spec = self.reaction_segment_spec("warm_smile")
+        expr_tag, scale, default_len = intent_map[norm_intent]
+        spec = self.reaction_segment_spec(expr_tag)
         if spec is None:
             return None
         _, da25 = resample_interval_pchip(
@@ -521,8 +544,8 @@ class RecordedMotionLibrary:
             spec.end_frame24,
             target_fps=self.target_fps,
         )
-        dm_smile = (da25 @ self.direction_Q.T).astype(np.float32)  # [M, 512]
-        m = dm_smile.shape[0]
+        dm_expr = (da25 @ self.direction_Q.T).astype(np.float32)  # [M, 512]
+        m = dm_expr.shape[0]
         if m < 6:
             return None
 
@@ -532,16 +555,15 @@ class RecordedMotionLibrary:
             else np.asarray(hub_anchor_512, dtype=np.float32).reshape(-1)
         )
         tail = np.asarray(speech_tail_512, dtype=np.float32).reshape(-1)
-        scale = 0.88 if norm_intent == "amused" else 0.65
-        n_total = max(36, int(total_frames))
+        n_total = max(32, int(total_frames or default_len))
 
-        # Timeline: onset into gentle closed-mouth smile (m frames), brief natural warm hold,
+        # Timeline: onset into expression (up to m frames), brief natural hold,
         # then smooth C1 cosine settle back to hub anchor.
-        hold_n = min(10, max(4, n_total - m - 16))
-        peak_dm = dm_smile[-1] * scale
+        onset_end = min(m, n_total - 16)
+        hold_n = min(10, max(4, n_total - onset_end - 14))
+        peak_dm = dm_expr[onset_end - 1] * scale
         dm_seq = np.zeros((n_total, 512), dtype=np.float32)
-        onset_end = min(m, n_total - 14)
-        dm_seq[:onset_end] = dm_smile[:onset_end] * scale
+        dm_seq[:onset_end] = dm_expr[:onset_end] * scale
         hold_end = min(onset_end + hold_n, n_total - 12)
         if hold_end > onset_end:
             dm_seq[onset_end:hold_end] = peak_dm[None, :]
@@ -569,6 +591,34 @@ class RecordedMotionLibrary:
             "peak_jaw": spec.peak_jaw,
         }
         return traj, info
+
+    def source_usage_table(self) -> list[dict[str, Any]]:
+        """Summarize how each of the 16 source videos is used across cache calibration and runtime states."""
+        by_cid: dict[int, list[RecordedSegmentSpec]] = {}
+        for s in self.segments:
+            by_cid.setdefault(s.clip_id, []).append(s)
+        rows: list[dict[str, Any]] = []
+        for c in self.clips_meta:
+            cid = int(c["id"])
+            segs = by_cid.get(cid, [])
+            rows.append({
+                "clip_id": cid,
+                "name": c["name"],
+                "local_file": c.get("local_file", ""),
+                "frames": int(c.get("frames_processed", 145)),
+                "valid_frames": int(self.valid[cid].sum()),
+                "states": sorted({s.mood for s in segs}),
+                "segments": [
+                    {
+                        "name": s.name,
+                        "mood": s.mood,
+                        "tag": s.expression_tag,
+                        "range_24": [s.start_frame24, s.end_frame24],
+                    }
+                    for s in segs
+                ],
+            })
+        return rows
 
     def evaluate_idle_trajectory_512(
         self,
@@ -706,8 +756,9 @@ class RecordedMotionLibrary:
         da_upper = da25 @ self.mouth_null_P  # [M, 20]
         m = da_upper.shape[0]
         eff_weight = float(weight)
-        # Keep Clip 02 upper-face overlay subtle during speech so it adds warm eyes/brows without smearing.
-        if spec.clip_id == 2:
+        # Keep Clip 02 and articulation-clip upper-face overlays subtle during speech so they add
+        # authentic eyes/brows/blinks without smearing or competing with speech lip-sync.
+        if spec.clip_id in (2, 6, 8, 11, 12, 15):
             eff_weight = min(eff_weight, 0.35)
 
         ramp_n = min(6, max(2, min(n_frames25, m) // 4))

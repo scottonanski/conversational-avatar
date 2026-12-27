@@ -110,18 +110,32 @@ class RecordedMotionScreeningAndRoutingTests(unittest.TestCase):
         self.assertGreaterEqual(len(listening), 4)
         self.assertGreaterEqual(len(thinking), 1)
 
-        # Clip 04 (Looking down, 1.58s+ low lids) must NOT be in listening or thinking
+        # Clip 04's low-lid droop (frames 22..113) must NEVER enter listening or thinking;
+        # only eyes-open recovery (>=114) is allowed in thinking.
         for seg in listening + thinking:
-            self.assertNotEqual(seg.clip_id, 4, f"Clip 04 look-down must be screened out: {seg}")
             self.assertLessEqual(seg.max_low_lid_run_s, 0.55, f"Sustained low-lid run in {seg}")
+            if seg.clip_id == 4:
+                self.assertEqual(seg.mood, "thinking")
+                self.assertGreaterEqual(seg.start_frame24, 114, f"Clip 04 low-lid droop included: {seg}")
 
-        # Listening segments must stay grounded in calm/steady gaze (no clip 00 sweep, no clip 14 swing)
+        # Listening segments must stay grounded in calm/steady gaze (no clip 00 sweep, no clip 14 swings)
         for seg in listening:
             self.assertLessEqual(seg.max_low_lid_run_s, 0.45, f"Low-lid run too long for listening: {seg}")
             self.assertLessEqual(seg.peak_yaw_deg, 9.5, f"Yaw too large for listening: {seg}")
             if seg.clip_id == 0:
                 self.assertGreaterEqual(seg.start_frame24, 62, f"Clip 00 eye sweep included in listening: {seg}")
-            self.assertNotEqual(seg.clip_id, 14, f"Clip 14 head swing should not be in attentive listening: {seg}")
+            if seg.clip_id == 14:
+                # Only gentle nod [0..26) or camera settle [121..145), never the +/-13.8 deg swings [26..121)
+                self.assertTrue(
+                    seg.end_frame24 <= 26 or seg.start_frame24 >= 121,
+                    f"Clip 14 wide head swing included in listening: {seg}",
+                )
+
+        # All 14 usable clips (00,01,02,03,04,05,06,08,09,10,11,12,14,15) are routed to runtime states,
+        # while extreme clips (07 exertion, 13 scream) remain preserved in the 2,320-frame cache only.
+        routed_cids = {s.clip_id for s in self.lib.segments}
+        self.assertEqual(routed_cids, {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15})
+        self.assertEqual(len(self.lib.source_usage_table()), 16)
 
     def test_source_02_separates_gentle_smile_grin_and_brow_frown_reactions(self):
         c02 = [s for s in self.lib.segments if s.clip_id == 2]
@@ -408,10 +422,17 @@ class SpeechBoundaryAndInterruptionContinuityTests(unittest.TestCase):
             # Starts right on speech tail and finishes cleanly on hub anchor
             self.assertLess(float(np.linalg.norm(traj[0] - tail)), 1e-3)
             self.assertLess(float(np.linalg.norm(traj[-1] - lib.portrait_r_s)), 1e-3)
-            # Heavy context must never trigger amused post-speech reaction
+            # Heavy context triggers subtle empathetic brow beat (never warm smile or grin)
+            emp_res = lib.evaluate_post_speech_reaction_512(
+                "empathetic", speech_tail_512=tail, hub_anchor_512=lib.portrait_r_s, total_frames=40
+            )
+            self.assertIsNotNone(emp_res)
+            self.assertEqual(emp_res[1]["clip_name"], "rec_expr_brow_concern")
+            self.assertEqual(emp_res[1]["clip_id"], 2)
+            # Neutral intent produces no extra post-speech reaction
             self.assertIsNone(
                 lib.evaluate_post_speech_reaction_512(
-                    "empathetic", speech_tail_512=tail, hub_anchor_512=lib.portrait_r_s
+                    "neutral", speech_tail_512=tail, hub_anchor_512=lib.portrait_r_s
                 )
             )
 

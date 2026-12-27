@@ -269,7 +269,14 @@ class EmotionController:
             target = _vec(happy=intensity, neutral=1.0 - intensity)
             e_cfg = min(1.22, max(0.95, base_e_cfg))
             intent = "warm"
-            post_speech_intent = "warm" if (not heavy_context and intensity >= 0.40) else "neutral"
+            if heavy_context:
+                post_speech_intent = "neutral"
+            elif r_happy >= 2 and intensity >= 0.50:
+                post_speech_intent = "joyful"
+            elif intensity >= 0.40:
+                post_speech_intent = "warm"
+            else:
+                post_speech_intent = "neutral"
         elif "?" in reply:
             # Conversational curiosity: subtle brow engagement without caricature.
             target = _vec(surprise=0.18, happy=0.10 if not heavy_context else 0.0, neutral=0.72 if not heavy_context else 0.82)
