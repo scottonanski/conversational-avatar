@@ -57,9 +57,9 @@ emotion_mode = "tone_gnm"
 cached_idle = true
 # Opt-in offline-extracted recorded motion (default off; build cache with scripts/build_motion_cache.py).
 recorded_motion = true
-# recorded_motion_cache = ".app-data/recorded_motion/motion_cache.npz"
-# recorded_motion_speech = true
-# recorded_motion_speech_weight = 0.45
+recorded_motion_cache = ".app-data/recorded_motion/motion_cache.npz"
+recorded_motion_speech = true
+recorded_motion_speech_weight = 0.45
 
 [vision]
 enabled = true

@@ -13,23 +13,38 @@ import urllib.parse
 
 from dotenv import dotenv_values
 
+from app.animation.emotion import format_visual_prompt_note
 from app.config import ROOT, settings
 
+ORDINARY_SESSION_NOTE = (
+    "This is ordinary session-only chat: you only have the messages from this current "
+    "session and no persistent memory across separate sessions."
+)
 
 
+def load_voice_prompt(root=None) -> str:
+    """Load the shared conversational voice prompt from config/prompts/chat.txt."""
+    base = root if root is not None else ROOT
+    return (base / "config/prompts/chat.txt").read_text(encoding="utf-8").strip()
 
 
 class ChatSession:
     def __init__(self, backend=None, system=None):
         self.backend = backend or os.environ.get("KATE_LAUNCH_BACKEND", settings()["conversation"]["backend"])
-        self.system = (system or (ROOT / "config/prompts/chat.txt").read_text(encoding="utf-8").strip()
-                       if self.backend != "pmm" else None)
+        self._custom_system = system is not None
+        if self.backend == "pmm":
+            self.system = None
+        elif system is not None:
+            self.system = system
+        else:
+            self.system = load_voice_prompt(ROOT)
         self.history = []
         self._ollama_target = None
         self._cloud_model = os.getenv("AVATAR_OLLAMA_CLOUD_MODEL") if self.backend == "ollama" else None
         self.visual_cue = None
         self.visual_image_path = None
         self.visual_image_b64 = None
+        self.visual_status = None
         self.visual_perception = None
         self._vision_caps = {}
         self._mind = None
@@ -117,23 +132,17 @@ class ChatSession:
     def _system_prompt(self, *, image_attached=False):
         if not self.system:
             return None
-        cue = (self.visual_cue or "").strip()
-        if image_attached:
-            extra = (
-                "\n\n[Live webcam view: a fresh photo from the person's webcam is attached to their "
-                "latest message so you can see them directly as in a live video call."
-            )
-            if cue:
-                extra += f" Facial tracking also notes they appear to be {cue}."
-            extra += " Respond naturally to what you actually see when relevant.]"
-            return self.system + extra
-        if not cue:
-            return self.system
-        return (
-            self.system
-            + f"\n\n[Live visual context: facial tracking notes the person you are speaking with currently "
-              f"appears to be {cue}. Factor this gently into your tone.]"
+        parts = [self.system]
+        if not self._custom_system and self.backend != "pmm":
+            parts.append(ORDINARY_SESSION_NOTE)
+        visual_note = format_visual_prompt_note(
+            image_attached=image_attached,
+            visual_cue=self.visual_cue,
+            visual_status=self.visual_status,
         )
+        if visual_note:
+            parts.append(visual_note)
+        return "\n\n".join(parts)
 
     def _messages(self, user_text, *, image_attached=False):
         offset = int(bool(self.system))
@@ -196,6 +205,7 @@ class ChatSession:
                 user_text,
                 image_b64=self.visual_image_b64,
                 visual_cue=self.visual_cue,
+                visual_status=self.visual_status,
                 cancel=cancel,
             )
             return
@@ -329,6 +339,7 @@ class ChatSession:
                 user_text,
                 image_b64=self.visual_image_b64,
                 visual_cue=self.visual_cue,
+                visual_status=self.visual_status,
                 perception=self.visual_perception,
             )
             self._pmm_committed_in_generate = True
@@ -340,7 +351,8 @@ class ChatSession:
             return "".join(self.stream_text(user_text, threading.Event())).strip()
         if self.backend == "openai_compat":
             offset = int(bool(self.system))
-            messages = self.history[:offset] + self.history[offset:][-18:]
+            head = [{"role": "system", "content": self._system_prompt(image_attached=False)}] if offset else []
+            messages = head + self.history[offset:][-18:]
             messages.append({"role": "user", "content": user_text})
             return self._openai_compat(messages)
         return self._echo(user_text)

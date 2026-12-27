@@ -303,18 +303,111 @@ def pick_emotion(reply_text: str | None, user_cue: str | None = None, *, mode: s
 
 
 def describe_visual_cue_for_llm(snapshot: dict | None) -> str | None:
-    """Summarize a live Google GNM webcam reading into a brief context cue for the LLM."""
+    """Summarize a live Google GNM webcam reading into a neutral, tentative motion cue for the LLM."""
     if not snapshot or not snapshot.get("present"):
         return None
     cue = (snapshot.get("cue") or "").strip().lower()
     if not cue or cue in ("attentive", "neutral", "away"):
         return None
     phrases = {
-        "smiling": "smiling warmly",
-        "surprised": "looking surprised or intrigued",
-        "concerned": "looking tense, furrowed, or concerned",
-        "nodding": "nodding along in agreement",
-        "shaking head": "shaking their head",
-        "looking away": "glancing away thoughtfully",
+        "smiling": "a smile-like upward mouth expression",
+        "surprised": "raised eyebrows",
+        "concerned": "furrowed brows",
+        "nodding": "a nodding head motion",
+        "shaking head": "a side-to-side head motion",
+        "looking away": "head turned away from the camera",
     }
     return phrases.get(cue)
+
+
+def format_visual_prompt_note(
+    *,
+    image_attached: bool = False,
+    visual_cue: str | None = None,
+    visual_status: str | None = None,
+) -> str:
+    """Build a neutral, tentative camera note distinguishing image, tracker-only, stale/absent, or no camera."""
+    cue = (visual_cue or "").strip()
+    if image_attached:
+        note = (
+            "[Camera: a fresh webcam image is attached to this turn. "
+            "Describe only what is actually visible if asked or relevant."
+        )
+        if cue:
+            note += (
+                f" Face tracker also detected {cue} (tentative motion reading only; "
+                "do not infer agreement, intent, or mood from tracking alone)."
+            )
+        return note + "]"
+    if cue:
+        return (
+            "[Camera tracker only: no webcam image is attached, so you cannot see the person or room. "
+            f"Face tracker detected {cue} (tentative motion reading only; do not assume agreement or "
+            "mood, and do not interrupt the topic to comment on body language).]"
+        )
+    status = (visual_status or "").strip().lower()
+    if status == "stale":
+        return "[Camera: the webcam feed is currently stale, so no current image is attached. Do not claim you can see the person or room.]"
+    if status in ("unavailable", "absent", "no_image"):
+        return "[Camera: no current webcam image is attached. Do not claim you can see the person or room.]"
+    return ""
+
+
+def build_turn_visual_context(vision, *, send_image: bool = True) -> dict:
+    """Collect grounded camera state for one turn without inferring attention or visual access."""
+    if vision is None or not getattr(vision, "enabled", True):
+        return {
+            "user_cue": None,
+            "visual_cue": None,
+            "visual_image_path": None,
+            "visual_image_b64": None,
+            "visual_status": None,
+            "visual_perception": None,
+        }
+
+    snap = vision.snapshot()
+    user_cue = snap.get("cue") if snap and snap.get("present") else None
+    cue_desc = describe_visual_cue_for_llm(snap)
+    image_path = vision.latest_image_path() if send_image else None
+    image_b64 = vision.latest_image_b64() if send_image else None
+
+    if image_b64:
+        visual_status = "image"
+    elif cue_desc:
+        visual_status = "cue_only"
+    else:
+        raw_state = (vision.status_text() or "").strip().lower()
+        if "stalled" in raw_state or "stale" in raw_state:
+            visual_status = "stale"
+        elif any(tok in raw_state for tok in ("no-cam", "error", "no-venv", "off", "stopped", "missing")):
+            visual_status = "unavailable"
+        elif not snap or not snap.get("present"):
+            visual_status = "absent"
+        else:
+            visual_status = "no_image"
+
+    perception = None
+    if image_b64 or cue_desc:
+        summary = (
+            f"webcam image attached; tracker detected {cue_desc}"
+            if (image_b64 and cue_desc)
+            else ("webcam image attached" if image_b64 else f"tracker only (no image sent): {cue_desc}")
+        )
+        perception = {
+            **(snap or {}),
+            "cue": cue_desc or (snap.get("cue") if (snap and snap.get("present") and cue_desc) else None),
+            "has_image": bool(image_b64),
+            "summary": summary,
+            "source": "google_gnm_v4",
+        }
+        if perception.get("cue") is None:
+            perception.pop("cue", None)
+
+    return {
+        "user_cue": user_cue,
+        "visual_cue": cue_desc,
+        "visual_image_path": image_path,
+        "visual_image_b64": image_b64,
+        "visual_status": visual_status,
+        "visual_perception": perception,
+    }

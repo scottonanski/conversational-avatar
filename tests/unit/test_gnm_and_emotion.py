@@ -26,13 +26,22 @@ class EmotionAndVisionTests(unittest.TestCase):
 
     def test_visual_cue_injects_into_request_without_polluting_history(self):
         chat = ChatSession(backend="ollama", system="You are Kate.")
-        self.assertEqual(describe_visual_cue_for_llm({"present": True, "cue": "smiling"}), "smiling warmly")
+        self.assertEqual(
+            describe_visual_cue_for_llm({"present": True, "cue": "smiling"}),
+            "a smile-like upward mouth expression",
+        )
+        self.assertEqual(
+            describe_visual_cue_for_llm({"present": True, "cue": "nodding"}),
+            "a nodding head motion",
+        )
+        self.assertNotIn("agreement", describe_visual_cue_for_llm({"present": True, "cue": "nodding"}))
+        self.assertNotIn("thoughtfully", describe_visual_cue_for_llm({"present": True, "cue": "looking away"}))
         self.assertIsNone(describe_visual_cue_for_llm({"present": True, "cue": "attentive"}))
         self.assertIsNone(describe_visual_cue_for_llm({"present": False, "cue": "away"}))
-        chat.visual_cue = "smiling warmly"
+        chat.visual_cue = "a smile-like upward mouth expression"
         msgs = chat._messages("Hello")
-        self.assertIn("smiling warmly", msgs[0]["content"])
-        self.assertNotIn("smiling warmly", chat.history[0]["content"])
+        self.assertIn("a smile-like upward mouth expression", msgs[0]["content"])
+        self.assertNotIn("a smile-like upward mouth expression", chat.history[0]["content"])
 
     def test_visual_image_attaches_to_current_turn_only(self):
         import base64

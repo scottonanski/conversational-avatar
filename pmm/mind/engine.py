@@ -328,14 +328,17 @@ class GeminiMindEngine:
     ) -> Optional[Dict[str, Any]]:
         try:
             key = self._api_key()
+            generation_config: Dict[str, Any] = {
+                "temperature": 0.2,
+                "maxOutputTokens": 384,
+                "responseMimeType": "application/json",
+            }
+            if schema is not None:
+                generation_config["responseJsonSchema"] = schema
             payload = {
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "generationConfig": {
-                    "temperature": 0.2,
-                    "maxOutputTokens": 384,
-                    "responseMimeType": "application/json",
-                },
+                "generationConfig": generation_config,
             }
             url = (
                 "https://generativelanguage.googleapis.com/v1beta/models/"

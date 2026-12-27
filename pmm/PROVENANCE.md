@@ -1,9 +1,13 @@
 # Kate's PMM: provenance
 
-This directory is Kate's own, independent copy of the Persistent Mind Model runtime. K.A.T.E. runs
-it in the avatar’s Python environment (`.venv`) from `app/chat/pmm.py`. It does not import,
-execute or read anything from the standalone PMM repository. Changes here do not affect the
-original PMM research, and changes there do not affect Kate.
+This directory is Kate's own, independent copy of the Persistent Mind Model runtime.
+By default, K.A.T.E.'s PMM mode runs the unified SQLite Merkle-MemeGraph runtime in
+`pmm/mind/` (`merkle_graph.py`, `cognition.py`, `engine.py`, `inspect.py`) against
+`~/.local/state/kate-pmm/kate_mind.db`. Setting `KATE_PMM_LEGACY=1` selects the
+original vendored oneshot CLI path (`app/chat/pmm.py` → `pmm/runtime/oneshot_cli.py`,
+`experiment.db`). Neither path imports, executes, or reads anything from the standalone
+PMM repository. Changes here do not affect the original PMM research, and changes there
+do not affect Kate.
 
 ## Source
 
@@ -49,5 +53,12 @@ original PMM research, and changes there do not affect Kate.
 
 ## Cognitive instructions
 
-Kate's prompts still come from `pmm/runtime/prompts.py`, unchanged from the original PMM.
-Rewriting them for Kate is deliberate future work that Scott will lead.
+- **Default Merkle PMM (`pmm/mind/`):** System 1 dialogue loads Kate's shared conversational
+  voice prompt from `config/prompts/chat.txt` and pairs it with Merkle-MemeGraph context
+  rules in `pmm/mind/cognition.py`. System 2 background reflection and meta-reflection
+  prompts live in `pmm/mind/cognition.py` (`SYSTEM2_REFLECTION_PROMPT`,
+  `SYSTEM2_META_PROMPT`).
+- **Legacy PMM (`KATE_PMM_LEGACY=1`):** Uses `pmm/runtime/prompts.py` (with its
+  original event-ID, CTL, and `COMMIT:`/`CLOSE:`/`CLAIM:`/`REFLECT:` protocol) through
+  `app/chat/pmm.py` and `pmm/runtime/oneshot_cli.py`. The historical source checksums in
+  `pmm/SOURCE_SHA256SUMS` remain preserved for provenance.

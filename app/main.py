@@ -45,7 +45,7 @@ BASE = HERE.parents[0]
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
 
-from app.animation.emotion import EmotionController, describe_visual_cue_for_llm, pick_emotion  # noqa: E402
+from app.animation.emotion import EmotionController, build_turn_visual_context, describe_visual_cue_for_llm, pick_emotion  # noqa: E402
 from app.animation.idle_bank import IDLE_CLIP_SPECS, IdleClip, IdleMotionBank  # noqa: E402
 from app.chat import ChatSession  # noqa: E402
 from app.config import save_conversation_settings, settings
@@ -711,22 +711,14 @@ class Coordinator:
                 self._require_active(turn)
                 turn.text = text
                 self.transcript.append(("you", text))
-            snap = self.vision.snapshot() if self.vision is not None else None
-            user_cue = snap.get("cue") if snap and snap.get("present") else None
-            cue_desc = describe_visual_cue_for_llm(snap)
-            self.chat.visual_cue = cue_desc
             want_image = self.vision is not None and settings().get("vision", {}).get("send_image", True)
-            self.chat.visual_image_path = self.vision.latest_image_path() if want_image else None
-            self.chat.visual_image_b64 = self.vision.latest_image_b64() if want_image else None
-            if snap or self.chat.visual_image_b64:
-                self.chat.visual_perception = {
-                    **(snap or {}),
-                    "has_image": bool(self.chat.visual_image_b64),
-                    "summary": cue_desc or ("attentive on webcam" if (snap and snap.get("present")) else "live webcam frame"),
-                    "source": "google_gnm_v4",
-                }
-            else:
-                self.chat.visual_perception = None
+            vctx = build_turn_visual_context(self.vision, send_image=want_image)
+            user_cue = vctx["user_cue"]
+            self.chat.visual_cue = vctx["visual_cue"]
+            self.chat.visual_image_path = vctx["visual_image_path"]
+            self.chat.visual_image_b64 = vctx["visual_image_b64"]
+            self.chat.visual_status = vctx["visual_status"]
+            self.chat.visual_perception = vctx["visual_perception"]
             if self.chat.streaming and incremental:
                 self._stream_reply(turn, user_cue=user_cue)
                 return metrics
@@ -798,6 +790,8 @@ class Coordinator:
             self.chat.visual_cue = None
             self.chat.visual_image_path = None
             self.chat.visual_image_b64 = None
+            self.chat.visual_status = None
+            self.chat.visual_perception = None
             with self._lock:
                 if self._turn is not turn:
                     turn.files.cleanup()

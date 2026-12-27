@@ -91,15 +91,19 @@ class OllamaAdapter:
         if image_b64 is not None:
             visual_note = (
                 "\n\n[Live webcam view: a fresh photo from the user's webcam is attached to this "
-                "turn so you can directly see them and anything they show you."
+                "turn. Describe only what is actually visible when asked or relevant."
             )
             if self.visual_cue:
-                visual_note += f" Facial tracking also notes they appear to be {self.visual_cue}."
-            visual_note += " Respond naturally to what you actually see in the image when asked or relevant.]"
+                visual_note += (
+                    f" Face tracker also detected {self.visual_cue} (tentative motion reading only; "
+                    "do not infer agreement, intent, or mood from tracking alone)."
+                )
+            visual_note += "]"
         elif self.visual_cue:
             visual_note = (
-                f"\n\n[Live visual context: facial tracking notes the user currently appears "
-                f"to be {self.visual_cue}.]"
+                "\n\n[Camera tracker only: no webcam image is attached, so you cannot see the user. "
+                f"Face tracker detected {self.visual_cue} (tentative motion reading only; do not "
+                "assume agreement or mood).]"
             )
         prompt = f"{system_prompt}{output_format}{visual_note}\nUser: {user_prompt}\nAssistant:"
         prompt_measurements = {
