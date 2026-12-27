@@ -188,6 +188,8 @@ class Coordinator:
         self._idle_cached = False
         self._idle_next_cached = False
         self._idle_bank = IdleMotionBank()
+        self._recorded_motion = None
+        self._init_recorded_motion()
         self.emotion = EmotionController()
         self._last_interaction_mono = time.monotonic()
         self.chat._mind_busy_cb = self._is_live_interaction_busy
@@ -195,6 +197,42 @@ class Coordinator:
         self._painted = None
         self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
         self._last_idx = -1
+
+    def _init_recorded_motion(self):
+        """Opt-in loader for offline-extracted recorded motion cache with clean baseline fallback."""
+        anim_cfg = settings().get("animation", {})
+        if not anim_cfg.get("recorded_motion", False):
+            self._recorded_motion = None
+            self._idle_bank.set_recorded_specs([])
+            return
+        try:
+            from app.animation.recorded_motion import RecordedMotionLibrary
+            lib = RecordedMotionLibrary.load()
+        except Exception as exc:
+            LOG.warning("Recorded motion initialization failed (%s); falling back to baseline.", exc)
+            lib = None
+        self._recorded_motion = lib
+        if lib is not None:
+            idle_specs = lib.idle_segment_specs()
+            self._idle_bank.set_recorded_specs(idle_specs)
+            LOG.info("Recorded motion enabled: %d idle/thinking segments loaded from %s",
+                     len(idle_specs), lib.cache_path)
+        else:
+            self._idle_bank.set_recorded_specs([])
+
+    def _speech_overlay_delta(self, n_frames: int, *, user_cue: str | None = None):
+        """Return validated mouth-nullspace upper-face speech delta when opt-in recorded motion is active."""
+        lib = getattr(self, "_recorded_motion", None)
+        if lib is None:
+            return None
+        anim_cfg = settings().get("animation", {})
+        if not anim_cfg.get("recorded_motion", False):
+            return None
+        if not anim_cfg.get("recorded_motion_speech", True):
+            return None
+        weight = float(anim_cfg.get("recorded_motion_speech_weight", 0.45))
+        res = lib.build_speech_overlay_delta_512(n_frames, weight=weight, user_cue=user_cue)
+        return res[0] if res is not None else None
 
     def _is_live_interaction_busy(self):
         return (
@@ -436,7 +474,8 @@ class Coordinator:
 
     def _render_visual(self, wav, *, limit, cancel, emo, carry, track_motion=True,
                        seed=15, e_cfg_scale=None, prev_emo=None, loop_target_tail=None,
-                       on_frames=None, on_track_ready=None):
+                       on_frames=None, on_track_ready=None,
+                       recorded_motion_override=None, recorded_motion_delta=None):
         """Invoke vis.render_frames while staying compatible with minimal test stubs."""
         kwargs = {"limit": limit, "cancel": cancel, "emo": emo, "carry": carry, "track_motion": track_motion}
         extra = {}
@@ -452,6 +491,10 @@ class Coordinator:
             extra["on_frames"] = on_frames
         if on_track_ready is not None:
             extra["on_track_ready"] = on_track_ready
+        if recorded_motion_override is not None:
+            extra["recorded_motion_override"] = recorded_motion_override
+        if recorded_motion_delta is not None:
+            extra["recorded_motion_delta"] = recorded_motion_delta
         if extra:
             import inspect
             try:
@@ -498,15 +541,26 @@ class Coordinator:
                         elif self.state == "listening" and self._idle_bank.hub_carry is None:
                             # Fast 15-frame calm settle establishes the shared neutral hub anchor.
                             cancel = self._idle_cancel = threading.Event()
-                            job = ("hub", 15, 15, self._painted_carry(), None, None)
+                            rec_lib = self._recorded_motion
+                            hub_tgt = (
+                                torch.from_numpy(np.repeat(rec_lib.portrait_r_s[None, :], 10, axis=0))
+                                if rec_lib is not None else None
+                            )
+                            job = ("hub", 15, 15, self._painted_carry(), hub_tgt, None)
                         elif self.state == "listening":
-                            spec = self._idle_bank.next_missing_spec()
-                            if spec is not None:
+                            rec_spec = self._idle_bank.next_missing_recorded_spec()
+                            if rec_spec is not None and self._recorded_motion is not None:
                                 cancel = self._idle_cancel = threading.Event()
                                 hub = self._idle_bank.hub_carry
-                                job = ("clip", spec[2], spec[3], hub, hub["prev_x"], spec)
+                                job = ("rec_clip", rec_spec.n_frames25, 15, hub, hub["prev_x"], rec_spec)
                             else:
-                                cancel = None
+                                spec = self._idle_bank.next_missing_spec()
+                                if spec is not None:
+                                    cancel = self._idle_cancel = threading.Event()
+                                    hub = self._idle_bank.hub_carry
+                                    job = ("clip", spec[2], spec[3], hub, hub["prev_x"], spec)
+                                else:
+                                    cancel = None
                         else:
                             cancel = None
                     else:
@@ -528,7 +582,18 @@ class Coordinator:
                     continue
                 kind, n_frames, seed, carry, target_tail, spec = job
                 try:
-                    if spec is not None:
+                    rec_override = None
+                    if kind == "rec_clip" and spec is not None and self._recorded_motion is not None:
+                        emo_arg = "neutral"
+                        e_cfg = 0.90
+                        hub_anchor = (
+                            carry["prev_x"][0, -1].detach().cpu().numpy()
+                            if isinstance(carry, dict) and "prev_x" in carry else None
+                        )
+                        rec_override = self._recorded_motion.evaluate_idle_trajectory_512(
+                            spec, hub_anchor_512=hub_anchor
+                        )
+                    elif spec is not None:
                         emo_arg = torch.tensor(spec[4], dtype=torch.float32)
                         e_cfg = spec[5]
                     else:
@@ -544,6 +609,7 @@ class Coordinator:
                         carry=carry,
                         track_motion=True,
                         loop_target_tail=target_tail,
+                        recorded_motion_override=rec_override,
                     )
                     if len(frames) != n_frames:
                         raise RuntimeError("listening render returned %d frames" % len(frames))
@@ -557,6 +623,19 @@ class Coordinator:
                                 if self._idle_bank.hub_carry is None and track is not None:
                                     self._idle_bank.set_hub_carry(track.at(n_frames - 1))
                                 self._idle_bank.queue_bridge(IdleClip("speech_return", "bridge", frames, track))
+                            elif kind == "rec_clip" and spec is not None:
+                                self._idle_bank.add_clip(IdleClip(
+                                    name=spec.name,
+                                    mood=spec.mood,
+                                    frames=frames,
+                                    track=track,
+                                    clip_id=spec.clip_id,
+                                    expression_tag=spec.expression_tag,
+                                    recorded=True,
+                                    start_pose_norm=spec.start_pose_norm,
+                                    end_pose_norm=spec.end_pose_norm,
+                                    end_vel_norm=spec.end_vel_norm,
+                                ))
                             elif kind == "clip" and spec is not None:
                                 self._idle_bank.add_clip(IdleClip(spec[0], spec[1], frames, track))
                             else:
@@ -686,10 +765,12 @@ class Coordinator:
                 reply, user_text=turn.text, user_cue=user_cue, mode=emo_mode, base_e_cfg=base_e_cfg
             )
             metrics["emotion"] = plan.label
+            speech_delta = self._speech_overlay_delta(expected, user_cue=user_cue)
             frames, first, wall, track = self._render_visual(
                 wav, limit=expected, cancel=turn.cancel, emo=plan.as_float_input(),
                 prev_emo=plan.prev_as_tensor(), e_cfg_scale=plan.e_cfg_scale,
                 carry=carry, track_motion=True,
+                recorded_motion_delta=speech_delta,
             )
             if not frames or len(frames) != expected:
                 raise RuntimeError("rendered %d frames, expected %d" % (len(frames), expected))
@@ -850,6 +931,7 @@ class Coordinator:
                             turn.wav = wav
                             self.state = "ready"
 
+                speech_delta = self._speech_overlay_delta(count, user_cue=live_cue)
                 frames, ttff, wall, track = self._render_visual(
                     wav,
                     limit=count,
@@ -861,6 +943,7 @@ class Coordinator:
                     track_motion=True,
                     on_frames=_on_part0_frames if is_first_part else None,
                     on_track_ready=_on_track_ready if is_first_part else None,
+                    recorded_motion_delta=speech_delta,
                 )
                 if len(frames) != count:
                     raise RuntimeError(f"rendered {len(frames)} frames, expected {count}")

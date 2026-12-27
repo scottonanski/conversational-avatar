@@ -43,6 +43,8 @@ class StatefulFLOAT(FLOAT):
     _ref_enc_cache = None
     _prev_emo_vec = None
     _loop_target_tail = None
+    _recorded_motion_override = None
+    _recorded_motion_delta = None
 
     @torch.no_grad()
     def encode_image_into_latent(self, s):
@@ -186,6 +188,22 @@ class StatefulFLOAT(FLOAT):
 
         loop_target_tail = self._loop_target_tail
         self._loop_target_tail = None
+        recorded_override = self._recorded_motion_override
+        self._recorded_motion_override = None
+        recorded_delta = self._recorded_motion_delta
+        self._recorded_motion_delta = None
+        if recorded_override is not None:
+            recorded_override = torch.as_tensor(recorded_override, device=device, dtype=torch.float32)
+            if recorded_override.ndim == 2:
+                recorded_override = recorded_override.unsqueeze(0)
+            if recorded_override.shape[0] == 1 and B > 1:
+                recorded_override = recorded_override.expand(B, -1, -1)
+        if recorded_delta is not None:
+            recorded_delta = torch.as_tensor(recorded_delta, device=device, dtype=torch.float32)
+            if recorded_delta.ndim == 2:
+                recorded_delta = recorded_delta.unsqueeze(0)
+            if recorded_delta.shape[0] == 1 and B > 1:
+                recorded_delta = recorded_delta.expand(B, -1, -1)
         noise_gens = None
         if seeds is not None:
             if len(seeds) != B:
@@ -238,8 +256,10 @@ class StatefulFLOAT(FLOAT):
                         prev_x_t + 0.1 * torch.randn_like(prev_x_t))
                 # ---- end [STATE] ----
             else:
-                prev_x_t = sample_t[:, -self.num_prev_frames :]
-                prev_wa_t = wa_t[:, -self.num_prev_frames :]
+                # Use the actual emitted history (after seam blend / recorded motion / loop
+                # closure), not unmodified sample_t, so subsequent chunks follow the real trajectory.
+                prev_x_t = hist_x
+                prev_wa_t = hist_wa
             wa_t = wa[:, t * self.num_frames_for_clip:(t + 1) * self.num_frames_for_clip]
             if wa_t.shape[1] < self.num_frames_for_clip:
                 wa_t = F.pad(wa_t, (0, 0, 0, self.num_frames_for_clip - wa_t.shape[1]), mode="replicate")
@@ -268,13 +288,34 @@ class StatefulFLOAT(FLOAT):
                 out_current = out[:, self.num_prev_frames:]
                 return out_current
 
-            if odeint is None:
-                raise ImportError("torchdiffeq is required")
-            with timed("ode_solve", gpu=True, chunk=t, batch=B):
-                trajectory_t = odeint(sample_chunk, x0, time, **self.odeint_kwargs)
-            sample_t = trajectory_t[-1]
+            chunk_start = decoded_length
             frames_remaining = T - decoded_length
-            sample_t_trim = sample_t[:, :frames_remaining] if frames_remaining < sample_t.shape[1] else sample_t
+            want_len = min(frames_remaining, self.num_frames_for_clip)
+            if recorded_override is not None:
+                # Direct full-resolution recorded motion in StatefulFLOAT's 512-D motion space
+                # (r_s + delta_m). Skips ODE while preserving exact audio/motion history & seam blend.
+                end_src = min(chunk_start + want_len, recorded_override.shape[1])
+                seg_t = recorded_override[:, chunk_start:end_src]
+                if seg_t.shape[1] < want_len:
+                    pad_tail = seg_t[:, -1:].expand(B, want_len - seg_t.shape[1], -1)
+                    seg_t = torch.cat([seg_t, pad_tail], dim=1)
+                sample_t_trim = seg_t.to(device=device, dtype=r_s.dtype if r_s is not None else torch.float32).clone()
+                sample_t = sample_t_trim
+            else:
+                if odeint is None:
+                    raise ImportError("torchdiffeq is required")
+                with timed("ode_solve", gpu=True, chunk=t, batch=B):
+                    trajectory_t = odeint(sample_chunk, x0, time, **self.odeint_kwargs)
+                sample_t = trajectory_t[-1]
+                sample_t_trim = sample_t[:, :frames_remaining] if frames_remaining < sample_t.shape[1] else sample_t
+                if recorded_delta is not None:
+                    end_d = min(chunk_start + sample_t_trim.shape[1], recorded_delta.shape[1])
+                    if end_d > chunk_start:
+                        sample_t_trim = sample_t_trim.clone()
+                        d_slice = recorded_delta[:, chunk_start:end_d].to(
+                            device=sample_t_trim.device, dtype=sample_t_trim.dtype
+                        )
+                        sample_t_trim[:, : end_d - chunk_start] = sample_t_trim[:, : end_d - chunk_start] + d_slice
             samples_len = sample_t_trim.shape[1]
             decoded_length += samples_len
             from fast_float.models.float.sampler import SEAM_BLEND_FRAMES

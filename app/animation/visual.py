@@ -128,7 +128,8 @@ class VisualEngine:
 
     def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=None, carry=None,
                       track_motion=False, a_cfg_scale=None, e_cfg_scale=None,
-                      on_frames=None, on_track_ready=None, prev_emo=None, loop_target_tail=None):
+                      on_frames=None, on_track_ready=None, prev_emo=None, loop_target_tail=None,
+                      recorded_motion_override=None, recorded_motion_delta=None):
         """Return frames, timing and either final tails or an indexed motion track.
 
         When `on_frames(index, batch)` is supplied, decoded uint8 RGB batches are delivered
@@ -164,6 +165,8 @@ class VisualEngine:
             self.model._carry_state = carry
             self.model._prev_emo_vec = prev_emo
             self.model._loop_target_tail = loop_target_tail
+            self.model._recorded_motion_override = recorded_motion_override
+            self.model._recorded_motion_delta = recorded_motion_delta
             chunks = [] if track_motion else None
             self.model._motion_chunks = chunks
             live_track = MotionTrack(chunks) if track_motion else None
@@ -226,6 +229,8 @@ class VisualEngine:
                 self.model._ref_cache_key = None
                 self.model._prev_emo_vec = None
                 self.model._loop_target_tail = None
+                self.model._recorded_motion_override = None
+                self.model._recorded_motion_delta = None
                 tap.shutdown(timeout=10)
             if cancel.is_set():
                 raise CancelledError()

@@ -23,7 +23,7 @@ context_size = 2048
 # Full GPU offload fits comfortably alongside FP16 FLOAT + cached idle loop on a 10 GB GPU.
 gpu_layers = -1
 cpu_threads = 6
-max_reply_tokens = 84
+max_reply_tokens = 2000
 temperature = 0.5
 
 # OpenAI-compatible service: set its URL and model.
@@ -55,6 +55,11 @@ a_cfg_scale = 2.5
 e_cfg_scale = 1.2
 emotion_mode = "tone_gnm"
 cached_idle = true
+# Opt-in offline-extracted recorded motion (default off; build cache with scripts/build_motion_cache.py).
+recorded_motion = true
+# recorded_motion_cache = ".app-data/recorded_motion/motion_cache.npz"
+# recorded_motion_speech = true
+# recorded_motion_speech_weight = 0.45
 
 [vision]
 enabled = true
