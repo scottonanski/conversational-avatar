@@ -1,5 +1,7 @@
 # Release verification
 
+This report describes an earlier installation with Whisper and the original PMM command line. The current app uses Cactus Whistle and the bundled PMM mind by default. For current instructions see [installation](../README.md#install), [runtime checks](../README.md#troubleshooting) and [facial motion verification](learned-motion.md#checking-the-result).
+
 The candidate was tested on an Ubuntu 26.04 desktop with an RTX 3080 (10 GiB), NVIDIA driver 595.99.02, CUDA 12.6 from the Python lock, and a PipeWire audio session. The existing research installation was retained. The candidate was cloned into fresh directories whose names contain spaces. Setup used the machine's installed system prerequisites, Ollama models, and shared `uv` download cache, with a new project environment and newly downloaded application assets.
 
 ## Release checklist

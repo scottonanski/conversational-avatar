@@ -184,15 +184,22 @@ class GNMFaceAnalyzer:
             dtype=np.float64,
         )
         img_pts = np.ascontiguousarray(pts[self.pnp_idx], dtype=np.float64)
-        ok, rvec, _tvec = cv2.solvePnP(
-            self.pnp_obj, img_pts, cam_mtx, None, flags=cv2.SOLVEPNP_ITERATIVE
-        )
-        if not ok:
-            return 0.0, 0.0, 0.0
+        # The orbital rims are almost coplanar. Starting the iterative
+        # solver from its default estimate can put them behind the camera
+        # and make an attentive listener appear to turn through 80 degrees.
+        try:
+            ok, rvec, tvec = cv2.solvePnP(
+                self.pnp_obj, img_pts, cam_mtx, None, flags=cv2.SOLVEPNP_SQPNP
+            )
+            if ok:
+                rvec, tvec = cv2.solvePnPRefineLM(self.pnp_obj, img_pts, cam_mtx, None, rvec, tvec)
+        except cv2.error:
+            ok = False
+        if not ok or not np.isfinite(rvec).all() or not np.isfinite(tvec).all() or tvec[2, 0] <= 0:
+            return tuple(self._smooth.get(k, 0.) for k in ("yaw", "pitch", "roll"))
         rot_cam, _ = cv2.Rodrigues(rvec)
         head_in_cam = rot_cam @ self.head_basis
         fwd = head_in_cam[:, 2]
-        right = head_in_cam[:, 0]
         # Face looks toward camera (-Z in OpenCV coords); flip sign if solvePnP chose opposite hemisphere.
         if fwd[2] > 0.0:
             fwd = -fwd

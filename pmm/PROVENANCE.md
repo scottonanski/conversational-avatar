@@ -16,13 +16,26 @@ do not affect Kate.
 - Base commit `b36fd0ae5f51459277fc9397e93b2e4ccdd81491`, plus the working-tree changes present
   then. The three files that differ from that commit are `pmm/adapters/ollama_adapter.py` and
   `pmm/runtime/oneshot_cli.py` (spoken mode) and `pmm/tests/test_generation_results.py`.
-- All 167 `.py` files of the `pmm` package were copied unchanged, tests included. Their
-  checksums at copy time are in `pmm/SOURCE_SHA256SUMS`; from the application root, run
-  `sha256sum -c pmm/SOURCE_SHA256SUMS`.
+- All 167 Python files, including the tests, were copied unchanged. [IMPORT_SHA256SUMS](IMPORT_SHA256SUMS)
+  preserves the original checksum list from commit `89403e25b6600361fb8d4c51935acbf17bb08a92`.
 - `LICENSE.md` is the PMM license, copied from the same repository.
 - Not copied: the standalone repository's apps, docs, experiments and scripts, its `.env` and
   `.venv`, and any ledger.
 - The standalone repository was not modified. Its `git status` was the same before and after.
+
+## Checking the bundled runtime
+
+Kate has since added a spoken dialogue adapter and the `mind/` package, and changed
+the legacy adapters, prompts, turn handling and tests. [SOURCE_SHA256SUMS](SOURCE_SHA256SUMS)
+covers the Python files shipped with this version of Kate. Run the same check as
+the release workflow from the application root.
+
+```bash
+sha256sum --check --quiet pmm/SOURCE_SHA256SUMS
+```
+
+When changing bundled PMM code, review the changes and update the affected entries
+in `SOURCE_SHA256SUMS`. Keep `IMPORT_SHA256SUMS` as the historical record.
 
 ## Runtime dependencies (avatar environment)
 

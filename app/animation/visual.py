@@ -7,7 +7,8 @@ request's motion tails, so the timeline never restarts. Each render owns a bound
 No reentrancy: one inference at a time (call from a worker thread).
 """
 import argparse
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+import os
 import sys
 import threading
 import time
@@ -21,6 +22,8 @@ HERE = Path(__file__).resolve().parent
 BASE = HERE.parents[1]
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
+
+
 def portrait_path():
     return ROOT / settings()["animation"]["portrait"]
 
@@ -47,26 +50,70 @@ class MotionTrack:
         raise IndexError(index)
 
 
+class RealtimeInference:
+    """Run Fast-FLOAT on one warm worker and deliver in display order.
+
+    The desktop has one portrait and one GPU. Starting an encoder, sampler and
+    decode pool for each gesture also makes an interruption wait for those
+    threads to drain. Here the caller can cancel between solver steps and
+    every two decoded frames. Only one batch at a time owns GPU image memory.
+    """
+
+    _worker = None
+
+    def __init__(self, opt):
+        import torch
+        from fast_float.core.data_processor import DataProcessor
+        from app.animation.stateful_float import build_stateful
+
+        self.rank = opt.rank
+        self.use_amp_fp16 = opt.use_fp16 and torch.cuda.is_available()
+        self.data_processor = DataProcessor(opt)
+        self.model = build_stateful(opt, opt.ckpt_path)
+        if os.getenv("FLOAT_CUDNN_BENCHMARK", "0") != "1":
+            torch.backends.cudnn.benchmark = False
+
+    def run_inference(self, **request):
+        # The engine lock limits this to a single request. Keeping the same
+        # thread for listening and each new reply reuses CUDA's per-thread
+        # kernel and workspace caches. Exceptions reach the owning caller.
+        if self._worker is None:
+            self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kate-face")
+        self._worker.submit(self._render, **request).result()
+
+    def close(self):
+        if self._worker is not None:
+            self._worker.shutdown(wait=True)
+            self._worker = None
+
+    def _render(self, *, ref_path, audio_path, cancel, dispatcher, **options):
+        import torch
+
+        data = self.data_processor.preprocess(ref_path, audio_path)
+        model = self.model
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16, enabled=self.use_amp_fp16):
+            if cancel.is_set():
+                raise CancelledError()
+            portrait, direction, features = model.encode_image_into_latent(data["s"].to(model._cuda_device()))
+            ae = model.motion_autoencoder
+            data["r_s"] = ae.dec.direction(direction)
+            index = 0
+            for latent in model.sample(data, s_r=portrait, cancel=cancel, **options):
+                for batch in latent.split(2):
+                    if cancel.is_set():
+                        raise CancelledError()
+                    # Same quantization and OOM splitting as Fast-FLOAT's
+                    # file pipeline. The CPU copy completes before dispatch.
+                    rgb = model._decode_u8(ae, features, batch.contiguous()).cpu().numpy()
+                    dispatcher.dispatch(index, rgb, index * 1000.0 / model.opt.fps)
+                    index += len(rgb)
+
+
 class VisualEngine:
     def __init__(self, ckpt_dir=None):
         import torch
-        from fast_float.core.data_processor import DataProcessor
-        from fast_float.core.inference_optimized import OptimizedInferenceAgent
         from fast_float.core.options import InferenceOptions
         from app.animation.encoder_startup import verify_encoder_startup
-        from app.animation.stateful_float import build_stateful
-
-        class StatefulInferenceAgent(OptimizedInferenceAgent):
-            def __init__(self, opt):
-                # Keep K.A.T.E.'s existing CPU checkpoint and decoder setup
-                # order while reusing Fast-FLOAT's inference and dispatch.
-                self.opt = opt
-                self.rank = opt.rank
-                self.optimization_mode = opt.optimization_mode
-                self.use_fp16 = getattr(opt, "use_fp16", False)
-                self.use_amp_fp16 = bool(self.use_fp16 and torch.cuda.is_available())
-                self.data_processor = DataProcessor(opt)
-                self.G = self.G_opt = build_stateful(opt, opt.ckpt_path)
 
         anim_cfg = settings()["animation"]
         ckpt = Path(ckpt_dir or BASE / "models/float")
@@ -81,8 +128,8 @@ class VisualEngine:
         # Fast-FLOAT uses the torch hub cache for its face detector and landmarks.
         torch.hub.set_dir(str(ROOT / "models/face-alignment"))
         with verify_encoder_startup(opt) as verify:
-            self.agent = StatefulInferenceAgent(opt)
-            self.model = self.agent.G
+            self.agent = RealtimeInference(opt)
+            self.model = self.agent.model
             verify(self.model)
         # When reply-tone + GNM emotion conditioning is active, offload the 1.2 GB
         # audio-only Wav2Vec2 emotion classifier to CPU to free GPU VRAM for Ollama.
@@ -98,6 +145,26 @@ class VisualEngine:
         self.dropped = 0
         self._portrait_cache_sig = None
         self._fa_offloaded = False
+        self._ctc_head = None
+
+    def close(self):
+        with self.lock:
+            self.agent.close()
+
+    def prepare_word_alignment(self):
+        """Warm the optional CTC head before the first expressive reply."""
+        from safetensors import safe_open
+        import torchaudio
+        weights = Path(self.model.opt.wav2vec_model_path) / "model.safetensors"
+        if weights.is_file():
+            with safe_open(weights, framework="pt") as f:
+                if "lm_head.weight" in f.keys() and "lm_head.bias" in f.keys():
+                    weight, bias = f.get_tensor("lm_head.weight"), f.get_tensor("lm_head.bias")
+                    # The installed Hugging Face checkpoint reserves three
+                    # extra special tokens after the CTC blank.
+                    vocab = len(torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H.get_labels()) + 3
+                    if weight.shape == (vocab, 768) and bias.shape == (vocab,):
+                        self._ctc_head = weight, bias
 
     def _release_idle_face_alignment(self) -> None:
         """Free face_alignment's CUDA weights once the portrait crop is cached (~200 MB VRAM saved)."""
@@ -129,8 +196,8 @@ class VisualEngine:
     def render_frames(self, audio_path, *, limit, cancel, emo="S2E", seed=15, nfe=None, carry=None,
                       track_motion=False, a_cfg_scale=None, e_cfg_scale=None,
                       on_frames=None, on_track_ready=None, prev_emo=None, loop_target_tail=None,
-                      recorded_motion_override=None, recorded_motion_delta=None,
-                      reconcile_entry_carry=None, entry_mouth_projector=None):
+                      recorded_motion_override=None,
+                      reconcile_entry_carry=None, entry_mouth_projector=None, motion_refiner=None):
         """Return frames, timing and either final tails or an indexed motion track.
 
         When `on_frames(index, batch)` is supplied, decoded uint8 RGB batches are delivered
@@ -163,11 +230,12 @@ class VisualEngine:
             first = None
             error = None
 
+            self.model._motion_refiner = motion_refiner
+            self.model._ctc_head = getattr(self, "_ctc_head", None)
             self.model._carry_state = carry
             self.model._prev_emo_vec = prev_emo
             self.model._loop_target_tail = loop_target_tail
             self.model._recorded_motion_override = recorded_motion_override
-            self.model._recorded_motion_delta = recorded_motion_delta
             self.model._reconcile_entry_carry = reconcile_entry_carry
             self.model._entry_mouth_projector = entry_mouth_projector
             chunks = [] if track_motion else None
@@ -223,17 +291,18 @@ class VisualEngine:
             tap = Tap()
             try:
                 self.agent.run_inference(
-                    res_video_path=None, ref_path=str(ref_file), audio_path=str(audio_path),
+                    ref_path=str(ref_file), audio_path=str(audio_path), cancel=cancel,
                     a_cfg_scale=a_cfg_scale, e_cfg_scale=e_cfg_scale,
-                    emo=emo, nfe=nfe, seed=seed, verbose=False, dispatcher=tap,
+                    emo=emo, nfe=nfe, seed=seed, dispatcher=tap,
                 )
             finally:
+                self.model._carry_state = None
                 self.model._motion_chunks = None
                 self.model._ref_cache_key = None
                 self.model._prev_emo_vec = None
                 self.model._loop_target_tail = None
+                self.model._motion_refiner = None
                 self.model._recorded_motion_override = None
-                self.model._recorded_motion_delta = None
                 self.model._reconcile_entry_carry = None
                 self.model._entry_mouth_projector = None
                 tap.shutdown(timeout=10)

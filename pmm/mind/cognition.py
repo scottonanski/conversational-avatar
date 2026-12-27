@@ -437,6 +437,11 @@ class MerkleMindRuntime:
                 self._process_cognition_job(job)
         return nodes
 
+    @property
+    def activity(self) -> str:
+        """Read the live processing phase without visiting persistent state."""
+        return "responding" if self._busy_s1.is_set() else self._cognition_state
+
     def _live_busy(self) -> bool:
         if self._busy_s1.is_set():
             return True

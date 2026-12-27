@@ -4,24 +4,19 @@ and contextually routed recorded expressions.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
-import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
-import soundfile as sf
 import torch
 
 from app.animation.emotion import EMOTION_LABELS, EmotionController
 from app.animation.idle_bank import IdleClip, IdleMotionBank
-from app.animation.recorded_motion import RecordedMotionLibrary
 from app.animation.stateful_float import StatefulFLOAT
 from app.animation.visual import MotionTrack
-from app.config import ROOT
 from app.main import Coordinator
 
 
@@ -35,12 +30,12 @@ class GazeAndIdlePriorityTests(unittest.TestCase):
             ("rec_subtle_micro_b", 5, "warm"),
             ("rec_warm_calm_a", 2, "warm"),
         ]:
-            bank.add_clip(IdleClip(name, "listening", [(name, 0)], None, clip_id=cid, expression_tag=tag, recorded=True))
+            bank.add_clip(IdleClip(name, "listening", [(name, 0)], None, clip_id=cid, expression_tag=tag))
         for name, cid in [
             ("rec_think_up_a", 9),
             ("rec_think_brow_a", 0),
         ]:
-            bank.add_clip(IdleClip(name, "thinking", [(name, 0)], None, clip_id=cid, expression_tag="thoughtful", recorded=True))
+            bank.add_clip(IdleClip(name, "thinking", [(name, 0)], None, clip_id=cid, expression_tag="thoughtful"))
         return bank
 
     def test_hearing_user_never_selects_thinking_even_with_stale_thinking_state_or_smile(self):
@@ -96,100 +91,36 @@ class GazeAndIdlePriorityTests(unittest.TestCase):
         self.assertFalse(bank.active_is_thinking())
 
 
-class RecordedMotionScreeningAndRoutingTests(unittest.TestCase):
-    def setUp(self):
-        self.cache_path = ROOT / ".app-data/recorded_motion/motion_cache.npz"
-        if not self.cache_path.is_file():
-            self.skipTest("Real motion cache not present")
-        self.lib = RecordedMotionLibrary.load(self.cache_path)
-        self.assertIsNotNone(self.lib)
-
-    def test_listening_and_thinking_segments_screen_out_low_lids_and_sweeps(self):
-        listening = [s for s in self.lib.segments if s.mood == "listening"]
-        thinking = [s for s in self.lib.segments if s.mood == "thinking"]
-        self.assertGreaterEqual(len(listening), 4)
-        self.assertGreaterEqual(len(thinking), 1)
-
-        # Clip 04's low-lid droop (frames 22..113) must NEVER enter listening or thinking;
-        # only eyes-open recovery (>=114) is allowed in thinking.
-        for seg in listening + thinking:
-            self.assertLessEqual(seg.max_low_lid_run_s, 0.55, f"Sustained low-lid run in {seg}")
-            if seg.clip_id == 4:
-                self.assertEqual(seg.mood, "thinking")
-                self.assertGreaterEqual(seg.start_frame24, 114, f"Clip 04 low-lid droop included: {seg}")
-
-        # Listening segments must stay grounded in calm/steady gaze (no clip 00 sweep, no clip 14 swings)
-        for seg in listening:
-            self.assertLessEqual(seg.max_low_lid_run_s, 0.45, f"Low-lid run too long for listening: {seg}")
-            self.assertLessEqual(seg.peak_yaw_deg, 9.5, f"Yaw too large for listening: {seg}")
-            if seg.clip_id == 0:
-                self.assertGreaterEqual(seg.start_frame24, 62, f"Clip 00 eye sweep included in listening: {seg}")
-            if seg.clip_id == 14:
-                # Only gentle nod [0..26) or camera settle [121..145), never the +/-13.8 deg swings [26..121)
-                self.assertTrue(
-                    seg.end_frame24 <= 26 or seg.start_frame24 >= 121,
-                    f"Clip 14 wide head swing included in listening: {seg}",
-                )
-
-        # All 14 usable clips (00,01,02,03,04,05,06,08,09,10,11,12,14,15) are routed to runtime states,
-        # while extreme clips (07 exertion, 13 scream) remain preserved in the 2,320-frame cache only.
-        routed_cids = {s.clip_id for s in self.lib.segments}
-        self.assertEqual(routed_cids, {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15})
-        self.assertEqual(len(self.lib.source_usage_table()), 16)
-
-    def test_source_02_separates_gentle_smile_grin_and_brow_frown_reactions(self):
-        c02 = [s for s in self.lib.segments if s.clip_id == 2]
-        by_tag = {s.expression_tag: s for s in c02}
-        # Gentle closed-mouth warm smile kept separate from open grin
-        gentle = next((s for s in c02 if s.expression_tag in ("warm_smile", "warm") and s.peak_jaw <= 0.02), None)
-        self.assertIsNotNone(gentle, f"Missing gentle closed-mouth smile from Clip 02: {c02}")
-        self.assertLessEqual(gentle.end_frame24, 26)
-        # Brow/concerned reaction from later half (frames ~68..105) kept in its own reviewed interval
-        brow_concern = next((s for s in c02 if s.expression_tag == "concerned"), None)
-        self.assertIsNotNone(brow_concern, f"Missing separate brow/concern interval from Clip 02: {c02}")
-        self.assertGreaterEqual(brow_concern.start_frame24, 65)
-        self.assertNotEqual(brow_concern.mood, "listening", "Concerned brow/frown must not play in ordinary listening")
-
-    def test_speech_overlay_pool_diversity_safe_offsets_long_tail_and_intent_routing(self):
-        sp_pool = [s for s in self.lib.segments if s.mood == "speech_overlay"]
-        self.assertGreater(len(sp_pool), 3, "Speech overlay pool must not be a 3-clip cycle")
-        for seg in sp_pool:
-            self.assertLessEqual(seg.max_low_lid_run_s, 0.45)
-            if seg.clip_id == 0:
-                self.assertGreaterEqual(seg.start_frame24, 62, "Clip 00 eye sweep must not enter speech overlays")
-
-        # Long reply (> 6s = 180 frames @ 25 Hz) must fade smoothly to 0 before segment end (no step)
-        res = self.lib.build_speech_overlay_delta_512(
-            180, weight=0.45, expression_intent="amused", allow_none=False, seed=42
-        )
-        self.assertIsNotNone(res)
-        delta, name = res
-        self.assertEqual(delta.shape, (180, 512))
-        diffs = np.linalg.norm(np.diff(delta, axis=0), axis=1)
-        # No abrupt drop anywhere in the trajectory or tail
-        self.assertLess(float(diffs.max()), 1.5, f"Abrupt delta jump in long speech overlay {name}")
-
-        # Structured decision metadata recorded without sensitive content
-        dec = self.lib.last_speech_overlay_decision
-        self.assertIsInstance(dec, dict)
-        self.assertEqual(dec.get("clip_name"), name)
-        self.assertIn("source_range_24", dec)
-        self.assertIn("offset_25", dec)
-        self.assertEqual(dec.get("expression_intent"), "amused")
-
-        # No-overlay option works when neutral calm
-        none_seen = False
-        for s in range(40):
-            r = self.lib.build_speech_overlay_delta_512(
-                50, weight=0.45, expression_intent="calm", allow_none=True, seed=s
-            )
-            if r is None:
-                none_seen = True
-                break
-        self.assertTrue(none_seen, "Expected a no-overlay option to be selectable for calm speech")
-
-
 class EmotionIntentAndJokeTests(unittest.TestCase):
+    def test_declining_humour_stops_the_smile_and_returns_to_neutral(self):
+        from app.animation.learned_motion import beats
+        for request, line in [
+            ("That wasn't funny.", "You're right. That wasn’t funny. I'm listening."),
+            ("I don’t want any more jokes.", "I'll stop."),
+            ("No more jokes.", "Of course."),
+            ("Please stop telling jokes.", "All right."),
+            ("What happened?", "I'm not happy about it."),
+        ]:
+            with self.subTest(request=request):
+                controller = EmotionController()
+                controller.plan_speech("I still laugh about it.", user_text="Tell me a joke.")
+                plan = controller.plan_speech(line, user_text=request, user_cue="smiling")
+                self.assertEqual(plan.intent, "serious")
+                self.assertLess(plan.vector[EMOTION_LABELS.index("happy")], .05)
+                self.assertEqual(plan.post_speech_intent, "neutral")
+                self.assertEqual(beats(line, plan.intent), [])
+
+    def test_mixed_clauses_preserve_word_alignment_and_context(self):
+        from app.animation.learned_motion import beats
+        text = "I wasn’t happy at first, but now I'm delighted."
+        self.assertEqual(beats(text, "warm"), [(text.index("delighted"), "smile")])
+        self.assertTrue(beats("I couldn't stop laughing.", "amused"))
+        self.assertFalse(beats("No need to worry.", "calm"))
+        plan = EmotionController().plan_speech("Thanks for telling me.",
+                                               user_text="I'm worried about the results.")
+        self.assertEqual(plan.intent, "empathetic")
+        self.assertEqual(beats("Thanks for telling me.", plan.intent), [])
+
     def test_exact_and_paraphrased_jokes_maintain_amusement_and_post_speech_smile(self):
         happy_idx = EMOTION_LABELS.index("happy")
         for user_q, lines in [
@@ -402,41 +333,14 @@ class SpeechBoundaryAndInterruptionContinuityTests(unittest.TestCase):
                         # And differs from the stale seed captured delay_s earlier!
                         stale_diff = float((actual_carry["seam"][:, -1] - seed_carry["seam"][:, -1]).abs().max().item())
                         self.assertGreater(stale_diff, 1.0)
+                        slot_ref[0] += 12
+                        held, _, _ = co.current_frame()
+                        self.assertIs(held, turn.idle_bridge_frame)
+                        self.assertIs(co._candidate[1], co._painted[1])
                 finally:
                     co.shutdown()
 
-    def test_feature_off_speech_off_and_post_speech_reaction_continuity(self):
-        cache_p = ROOT / ".app-data/recorded_motion/motion_cache.npz"
-        if cache_p.is_file():
-            lib = RecordedMotionLibrary.load(cache_p)
-            self.assertIsNotNone(lib)
-            tail = lib.portrait_r_s + 0.35
-            res = lib.evaluate_post_speech_reaction_512(
-                "amused", speech_tail_512=tail, hub_anchor_512=lib.portrait_r_s, total_frames=52
-            )
-            self.assertIsNotNone(res)
-            traj, info = res
-            self.assertEqual(traj.shape, (52, 512))
-            self.assertEqual(info["clip_id"], 2)
-            self.assertLessEqual(info["peak_jaw"], 0.015)
-            # Starts right on speech tail and finishes cleanly on hub anchor
-            self.assertLess(float(np.linalg.norm(traj[0] - tail)), 1e-3)
-            self.assertLess(float(np.linalg.norm(traj[-1] - lib.portrait_r_s)), 1e-3)
-            # Heavy context triggers subtle empathetic brow beat (never warm smile or grin)
-            emp_res = lib.evaluate_post_speech_reaction_512(
-                "empathetic", speech_tail_512=tail, hub_anchor_512=lib.portrait_r_s, total_frames=40
-            )
-            self.assertIsNotNone(emp_res)
-            self.assertEqual(emp_res[1]["clip_name"], "rec_expr_brow_concern")
-            self.assertEqual(emp_res[1]["clip_id"], 2)
-            # Neutral intent produces no extra post-speech reaction
-            self.assertIsNone(
-                lib.evaluate_post_speech_reaction_512(
-                    "neutral", speech_tail_512=tail, hub_anchor_512=lib.portrait_r_s
-                )
-            )
-
-        # Feature-off and speech-overlay-off paths stay cleanly disabled
+    def test_motion_off_and_speech_off_preserve_unmodified_speech(self):
         from app.config import load_settings
         base_cfg = load_settings()
         off_cfg = {**base_cfg, "animation": {**base_cfg["animation"], "recorded_motion": False}}
@@ -446,13 +350,13 @@ class SpeechBoundaryAndInterruptionContinuityTests(unittest.TestCase):
                 co = Coordinator(td)
                 try:
                     self.assertIsNone(co._recorded_motion)
-                    self.assertIsNone(co._speech_overlay_delta(60, expression_intent="amused"))
+                    self.assertEqual(co._speech_motion(60, "A joke.", None, "amused"), {})
                 finally:
                     co.shutdown()
             with patch("app.main.settings", return_value=sp_off_cfg):
                 co = Coordinator(td)
                 try:
-                    self.assertIsNone(co._speech_overlay_delta(60, expression_intent="amused"))
+                    self.assertEqual(co._speech_motion(60, "A joke.", None, "amused"), {})
                 finally:
                     co.shutdown()
 

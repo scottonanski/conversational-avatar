@@ -20,7 +20,6 @@ import warnings
 from collections import deque
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
-from html import escape
 from pathlib import Path
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
@@ -45,8 +44,8 @@ BASE = HERE.parents[0]
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "third_party/fast-float"))
 
-from app.animation.emotion import EmotionController, build_turn_visual_context, describe_visual_cue_for_llm, pick_emotion  # noqa: E402
-from app.animation.idle_bank import IDLE_CLIP_SPECS, IdleClip, IdleMotionBank  # noqa: E402
+from app.animation.emotion import EmotionController, build_turn_visual_context  # noqa: E402
+from app.animation.idle_bank import IdleClip, IdleMotionBank  # noqa: E402
 from app.chat import ChatSession  # noqa: E402
 from app.config import save_conversation_settings, settings
 
@@ -150,11 +149,17 @@ class Turn:
     pmm_recorded: bool = False
     playback_partial: bool = False
     handoff_slot: int | None = None
+    handoff_candidate: tuple | None = None
     handoff_carry: dict | None = None
     handoff_clip: str | None = None
     seed_carry: dict | None = None
     reconcile_mono: float | None = None
     post_speech_intent: str = "neutral"
+    pause_clip: IdleClip | None = None
+    in_pause: bool = False
+    resume_frame: int = 0
+    last_consumed: int = 0
+    last_progress: float = 0.
 
 
 class Coordinator:
@@ -175,6 +180,8 @@ class Coordinator:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._idle_cancel = None
+        self._wake_idle = threading.Event()
+        self._response_started = False
         self._turn = None
         self._turn_worker = None
         self._engine_worker = None
@@ -195,6 +202,7 @@ class Coordinator:
         self._idle_next_cached = False
         self._idle_bank = IdleMotionBank()
         self._recorded_motion = None
+        self._listener = None
         self._init_recorded_motion()
         self.emotion = EmotionController()
         self._last_interaction_mono = time.monotonic()
@@ -209,63 +217,45 @@ class Coordinator:
         self._last_logged_idle_clip = None
         self._tele = {"cpu": -1.0, "ram": -1, "vram": -1}
         self._last_idx = -1
+        self._wait_for_paint = False
 
     def _init_recorded_motion(self):
-        """Opt-in loader for offline-extracted recorded motion cache with clean baseline fallback."""
+        """Load the installed KATE controller and register its gestures before playback."""
         anim_cfg = settings().get("animation", {})
+        self._listener = None
         if not anim_cfg.get("recorded_motion", False):
             self._recorded_motion = None
+            self._idle_bank.transition_cost = None
             self._idle_bank.set_recorded_specs([])
             return
         try:
-            from app.animation.recorded_motion import RecordedMotionLibrary
-            lib = RecordedMotionLibrary.load()
+            from app.animation.recorded_motion import load_performance
+            lib = load_performance()
         except Exception as exc:
-            LOG.warning("Recorded motion initialization failed (%s); falling back to baseline.", exc)
+            LOG.warning("KATE motion unavailable (%s). Using plain FLOAT.", exc)
             lib = None
         self._recorded_motion = lib
+        self._idle_bank.transition_cost = getattr(lib, "transition_cost", None)
         if lib is not None:
+            from app.animation.listening import Listener
+            self._listener = Listener()
             idle_specs = lib.idle_segment_specs()
             self._idle_bank.set_recorded_specs(idle_specs)
-            LOG.info(
-                "Recorded motion enabled: %d idle/thinking segments (%d total accepted, %d rejected) loaded from %s",
-                len(idle_specs), len(lib.segments), len(lib.rejected_segments), lib.cache_path,
-            )
+            LOG.info("KATE performance active with %d gestures from %s", len(idle_specs), lib.cache_path)
         else:
             self._idle_bank.set_recorded_specs([])
 
-    def _speech_overlay_delta(self, n_frames: int, *, user_cue: str | None = None, expression_intent: str | None = None):
-        """Return validated mouth-nullspace upper-face speech delta when opt-in recorded motion is active."""
-        lib = getattr(self, "_recorded_motion", None)
-        if lib is None:
-            return None
-        anim_cfg = settings().get("animation", {})
-        if not anim_cfg.get("recorded_motion", False):
-            return None
-        if not anim_cfg.get("recorded_motion_speech", True):
-            return None
-        weight = float(anim_cfg.get("recorded_motion_speech_weight", 0.45))
-        res = lib.build_speech_overlay_delta_512(
-            n_frames,
-            weight=weight,
-            user_cue=user_cue,
-            expression_intent=expression_intent,
-        )
-        dec = getattr(lib, "last_speech_overlay_decision", None)
-        if isinstance(dec, dict):
-            if dec.get("selected"):
-                LOG.info(
-                    "speech overlay: clip=%s id=%s range24=%s off25=%s len=%s weight=%s intent=%s",
-                    dec.get("clip_name"), dec.get("clip_id"), dec.get("source_range_24"),
-                    dec.get("offset_25"), dec.get("overlay_len_25"), dec.get("weight"),
-                    dec.get("expression_intent"),
-                )
-            else:
-                LOG.info(
-                    "speech overlay: skipped reason=%s frames=%s intent=%s",
-                    dec.get("reason"), dec.get("n_frames25"), dec.get("expression_intent"),
-                )
-        return res[0] if res is not None else None
+    def _speech_motion(self, count, text, cue, intent, first=True):
+        cfg = settings()["animation"]
+        lib = self._recorded_motion
+        if not lib or not cfg.get("recorded_motion") or not cfg.get("recorded_motion_speech", True):
+            return {}
+        weight = float(cfg.get("recorded_motion_speech_weight", .45))
+        if weight <= 0:
+            return {}
+        options = {"entry_mouth_projector": lib.mouth_subspace_factors()} if first else {}
+        options["motion_refiner"] = lib.speech(text, intent, weight, count)
+        return options
 
     def _is_live_interaction_busy(self):
         return (
@@ -341,8 +331,14 @@ class Coordinator:
         if self.vis is None:
             from app.animation.visual import VisualEngine
             self.vis = VisualEngine()
+            if self._recorded_motion is not None:
+                self.vis.prepare_word_alignment()
 
     def start(self):
+        # Budget for the initial decoded batch when the Qt presentation
+        # clock is running. Later turns adapt this from observed readiness.
+        self._decode_lead_frames = 6.
+
         def boot_and_listen():
             try:
                 self.ensure_audio()
@@ -424,8 +420,10 @@ class Coordinator:
                 and not self.audio.output_blocks_capture(guard=0 if self.audio.echo_route else .3))
 
     def _listen_for_voice(self):
+        from app.animation.listening import VoiceProsody
         from app.audio.voice import VoiceActivity
 
+        prosody = VoiceProsody()
         detector = None
         cursor = 0
         blocked = True
@@ -447,6 +445,7 @@ class Coordinator:
                     cursor = audio.frames_captured
                     if not blocked and detector is not None:
                         detector.reset()
+                        prosody.reset()
                     self.voice_provisional = False
                     blocked = not allowed
                     continue
@@ -456,12 +455,16 @@ class Coordinator:
                 cursor, pcm, overrun = audio.capture_since(cursor)
                 if overrun:
                     detector.reset()
+                    prosody.reset()
                     self.voice_provisional = False
                     continue
                 was_provisional = detector.provisional
                 utterance = detector.feed(pcm) if len(pcm) else None
                 self.voice_provisional = detector.provisional
+                beat = prosody.feed(pcm, detector.provisional) if self._listener is not None else None
                 with self._lock:
+                    if self._listener and beat and self.state == "listening" and self.hands_free:
+                        self._listener.voice(self._session_slot(), beat)
                     if (duplex and speaking is not None and not was_provisional
                             and (detector.provisional or utterance is not None)):
                         self._voice_interrupt = speaking
@@ -490,6 +493,9 @@ class Coordinator:
         with self._lock:
             if candidate is not None:
                 self._painted = candidate
+                if self._idle_bank.transition_cost:
+                    carry = self._painted_carry()
+                    self._idle_bank.painted_seam = carry["seam"] if carry else None
 
     def _reset_idle(self):
         if self._idle_cancel is not None:
@@ -499,6 +505,7 @@ class Coordinator:
         self._idle_next = None
         self._idle_cached = False
         self._idle_next_cached = False
+        self._lookaway_exit_requested = False
         self._idle_bank.reset_playback()
 
     def _hold_painted(self):
@@ -508,8 +515,8 @@ class Coordinator:
     def _render_visual(self, wav, *, limit, cancel, emo, carry, track_motion=True,
                        seed=15, e_cfg_scale=None, prev_emo=None, loop_target_tail=None,
                        on_frames=None, on_track_ready=None,
-                       recorded_motion_override=None, recorded_motion_delta=None,
-                       reconcile_entry_carry=None, entry_mouth_projector=None):
+                       recorded_motion_override=None,
+                       reconcile_entry_carry=None, entry_mouth_projector=None, motion_refiner=None):
         """Invoke vis.render_frames while staying compatible with minimal test stubs."""
         kwargs = {"limit": limit, "cancel": cancel, "emo": emo, "carry": carry, "track_motion": track_motion}
         extra = {}
@@ -525,10 +532,10 @@ class Coordinator:
             extra["on_frames"] = on_frames
         if on_track_ready is not None:
             extra["on_track_ready"] = on_track_ready
+        if motion_refiner is not None:
+            extra["motion_refiner"] = motion_refiner
         if recorded_motion_override is not None:
             extra["recorded_motion_override"] = recorded_motion_override
-        if recorded_motion_delta is not None:
-            extra["recorded_motion_delta"] = recorded_motion_delta
         if reconcile_entry_carry is not None:
             extra["reconcile_entry_carry"] = reconcile_entry_carry
         if entry_mouth_projector is not None:
@@ -568,6 +575,7 @@ class Coordinator:
                     turn = self._turn
                     has_turn_frames = bool(turn is not None and (turn.parts or turn.frames))
                     after_speech = (self.state == "speaking" and turn is not None and turn.finished and
+                                    not turn.in_pause and
                                     has_turn_frames and not turn.idle_prefetched)
                     if cached_mode:
                         if self._interrupt_return_carry is not None and self.state == "listening":
@@ -577,14 +585,13 @@ class Coordinator:
                             hub = self._idle_bank.hub_carry
                             job = ("interrupt_bridge", 18, 15, carry,
                                    hub["prev_x"] if hub is not None else None, None)
-                        elif (self._lookaway_exit_requested and self._idle_bank.active_is_thinking()
-                              and self.state in ("listening", "rendering", "ready")):
-                            cancel = self._idle_cancel = threading.Event()
+                        elif self._lookaway_exit_requested and self.state == "listening":
                             self._lookaway_exit_requested = False
-                            carry = self._painted_carry()
+                            window = self._idle_bank.plan_return(self._session_slot(), 12)
                             hub = self._idle_bank.hub_carry
-                            if carry is not None and hub is not None:
-                                job = ("lookaway_exit", 12, 15, carry, hub["prev_x"], None)
+                            if window is not None and hub is not None:
+                                cancel = self._idle_cancel = threading.Event()
+                                job = ("lookaway_exit", 12, 15, window.carry, hub["prev_x"], window)
                             else:
                                 cancel = None
                         elif after_speech:
@@ -597,10 +604,9 @@ class Coordinator:
                             turn.idle_prefetched = True
                             hub = self._idle_bank.hub_carry
                             post_intent = getattr(turn, "post_speech_intent", "neutral")
-                            if post_intent in ("amused", "warm", "joyful") and self._recorded_motion is not None and hub is not None:
-                                n_br = 52
-                            elif post_intent == "empathetic" and self._recorded_motion is not None and hub is not None:
-                                n_br = 40
+                            if self._recorded_motion is not None:
+                                post_intent = self._recorded_motion.recovery_intent(post_intent, turn.reply)
+                                n_br = self._recorded_motion.recovery_frames(post_intent)
                             elif post_intent in ("amused", "warm", "joyful"):
                                 n_br = 30
                             else:
@@ -618,7 +624,13 @@ class Coordinator:
                             job = ("hub", 15, 15, self._painted_carry(), hub_tgt, None)
                         elif self.state == "listening":
                             rec_spec = self._idle_bank.next_missing_recorded_spec()
-                            if rec_spec is not None and self._recorded_motion is not None:
+                            response = (self._idle_bank.response_window(self._session_slot(), self._listener)
+                                        if self._listener is not None else None)
+                            if response is not None:
+                                cancel = self._idle_cancel = threading.Event()
+                                carry = response.carry
+                                job = ("response", response.event.length, 15, carry, None, response)
+                            elif rec_spec is not None and self._recorded_motion is not None:
                                 cancel = self._idle_cancel = threading.Event()
                                 hub = self._idle_bank.hub_carry
                                 job = ("rec_clip", rec_spec.n_frames25, 15, hub, hub["prev_x"], rec_spec)
@@ -650,45 +662,52 @@ class Coordinator:
                         else:
                             cancel = None
                 if cancel is None or job is None:
-                    stop.wait(0.05 if cached_mode else 0.01)
+                    # A live interruption wakes the renderer immediately.
+                    # Synchronous replay uses its own clock and wait hook.
+                    if stop is self._stop and cached_mode:
+                        self._wake_idle.wait(.05)
+                        self._wake_idle.clear()
+                    else:
+                        stop.wait(.05 if cached_mode else .01)
                     continue
                 kind, n_frames, seed, carry, target_tail, spec = job
                 try:
                     rec_override = None
                     bridge_turn = None
                     bridge_intent = "neutral"
-                    if kind == "rec_clip" and spec is not None and self._recorded_motion is not None:
+                    if kind == "response":
+                        from app.animation.listening import response_path
+                        emo_arg, e_cfg = "neutral", .90
+                        rec_override = response_path(self._recorded_motion, spec.event,
+                                                     spec.original(), carry)
+                    elif kind == "rec_clip" and spec is not None and self._recorded_motion is not None:
                         emo_arg = "neutral"
                         e_cfg = 0.90
                         hub_anchor = (
                             carry["prev_x"][0, -1].detach().cpu().numpy()
                             if isinstance(carry, dict) and "prev_x" in carry else None
                         )
+                        if self._idle_bank.transition_cost:
+                            # Learned paths already return to the hub with zero
+                            # velocity. A second loop closure flattens the tail.
+                            target_tail = None
                         rec_override = self._recorded_motion.evaluate_idle_trajectory_512(
                             spec, hub_anchor_512=hub_anchor
                         )
+                    elif (kind in ("bridge", "interrupt_bridge", "lookaway_exit")
+                          and self._recorded_motion is not None
+                          and carry is not None and target_tail is not None):
+                        if kind == "bridge":
+                            bridge_turn, bridge_intent = spec
+                        emo_arg, e_cfg = "neutral", .90
+                        rec_override = self._recorded_motion.recovery(
+                            carry, target_tail.reshape(-1, 512)[-1].numpy(), n_frames,
+                            intent=bridge_intent)
                     elif kind == "bridge" and isinstance(spec, tuple):
                         bridge_turn, bridge_intent = spec
                         emo_arg = "neutral"
                         e_cfg = 0.90
-                        if (bridge_intent in ("amused", "warm", "joyful", "empathetic")
-                                and self._recorded_motion is not None
-                                and isinstance(carry, dict) and "prev_x" in carry
-                                and target_tail is not None):
-                            tail_512 = carry["prev_x"][0, -1].detach().cpu().numpy()
-                            hub_512 = target_tail[0, -1].detach().cpu().numpy() if target_tail.ndim == 3 else target_tail[-1].detach().cpu().numpy()
-                            post_res = self._recorded_motion.evaluate_post_speech_reaction_512(
-                                bridge_intent, speech_tail_512=tail_512, hub_anchor_512=hub_512, total_frames=n_frames,
-                            )
-                            if post_res is not None:
-                                rec_override, post_info = post_res
-                                LOG.info(
-                                    "post-speech reaction: turn=%s clip=%s id=%s range24=%s frames=%s intent=%s scale=%s",
-                                    bridge_turn.id, post_info["clip_name"], post_info["clip_id"],
-                                    post_info["source_range_24"], post_info["n_frames25"],
-                                    post_info["intent"], post_info["scale"],
-                                )
-                        elif bridge_intent in ("amused", "warm", "joyful"):
+                        if bridge_intent in ("amused", "warm", "joyful"):
                             emo_arg = torch.tensor((0.0, 0.0, 0.0, 0.40, 0.60, 0.0, 0.0), dtype=torch.float32)
                             e_cfg = 1.00
                     elif spec is not None and kind == "clip":
@@ -698,23 +717,34 @@ class Coordinator:
                         emo_arg = "neutral"
                         e_cfg = 0.90
 
-                    live_int_frames: list = []
-                    live_int_track_ref: list = [None]
+                    live_frames: list = []
+                    live_track = None
                     int_queued = False
 
-                    def _on_int_track(tr):
-                        live_int_track_ref[0] = tr
+                    def _on_live_track(tr):
+                        nonlocal live_track
+                        live_track = tr
+
+                    def _on_response_frames(idx, batch):
+                        with self._lock:
+                            if (cancel.is_set() or stop.is_set() or idx != len(live_frames)
+                                    or (self.state != "listening" and spec.inserted is None)):
+                                return
+                            live_frames.extend(batch)
+                            if self._idle_bank.accept_response(
+                                    spec, live_frames, live_track, self._session_slot(), streaming=True):
+                                self._response_started = True
 
                     def _on_int_frames(_idx, batch):
                         nonlocal int_queued
                         with self._lock:
                             if cancel.is_set() or stop.is_set() or self.state != "listening":
                                 return
-                            live_int_frames.extend(batch)
-                            if not int_queued and len(live_int_frames) >= 2:
+                            live_frames.extend(batch)
+                            if not int_queued and len(live_frames) >= 2:
                                 int_queued = True
                                 self._idle_bank.queue_bridge(
-                                    IdleClip("interrupt_return", "bridge", live_int_frames, live_int_track_ref[0]),
+                                    IdleClip("interrupt_return", "bridge", live_frames, live_track),
                                     immediate=True,
                                 )
                                 self._awaiting_interrupt_bridge = False
@@ -729,8 +759,8 @@ class Coordinator:
                         carry=carry,
                         track_motion=True,
                         loop_target_tail=target_tail,
-                        on_frames=_on_int_frames if kind == "interrupt_bridge" else None,
-                        on_track_ready=_on_int_track if kind == "interrupt_bridge" else None,
+                        on_frames={"interrupt_bridge": _on_int_frames, "response": _on_response_frames}.get(kind),
+                        on_track_ready=_on_live_track if kind in ("interrupt_bridge", "response") else None,
                         recorded_motion_override=rec_override,
                     )
                     if len(frames) != n_frames:
@@ -743,9 +773,9 @@ class Coordinator:
                                 self._idle_bank.queue_bridge(IdleClip("hub_settle", "bridge", frames, track))
                             elif kind == "interrupt_bridge":
                                 if int_queued:
-                                    already = len(live_int_frames)
+                                    already = len(live_frames)
                                     if already < len(frames):
-                                        live_int_frames.extend(frames[already:])
+                                        live_frames.extend(frames[already:])
                                     if self._idle_bank._active is not None and self._idle_bank._active.name == "interrupt_return":
                                         self._idle_bank._active.track = track
                                 elif self.state == "listening":
@@ -755,11 +785,9 @@ class Coordinator:
                                     )
                                 self._awaiting_interrupt_bridge = False
                             elif kind == "lookaway_exit":
-                                if self.state in ("listening", "rendering", "ready"):
-                                    self._idle_bank.queue_bridge(
-                                        IdleClip("lookaway_exit", "bridge", frames, track),
-                                        immediate=True,
-                                    )
+                                if self.state == "listening" and self._lookaway_exit_requested:
+                                    self._idle_bank.accept_return(spec, frames, track, self._session_slot())
+                                self._lookaway_exit_requested = False
                             elif kind == "bridge":
                                 # Discard stale end-of-reply bridge if the turn was cancelled mid-speech.
                                 if bridge_turn is None or not bridge_turn.cancel.is_set():
@@ -773,6 +801,12 @@ class Coordinator:
                                         ),
                                         immediate=False,
                                     )
+                            elif kind == "response":
+                                accepted = ((self.state == "listening" or spec.inserted is not None)
+                                            and self._idle_bank.accept_response(
+                                                spec, frames, track, self._session_slot()))
+                                LOG.info("listener %s from %s slot=%d accepted=%s", spec.event.kind,
+                                         spec.event.source, spec.slot, accepted)
                             elif kind == "rec_clip" and spec is not None:
                                 self._idle_bank.add_clip(IdleClip(
                                     name=spec.name,
@@ -781,11 +815,6 @@ class Coordinator:
                                     track=track,
                                     clip_id=spec.clip_id,
                                     expression_tag=spec.expression_tag,
-                                    recorded=True,
-                                    start_pose_norm=spec.start_pose_norm,
-                                    end_pose_norm=spec.end_pose_norm,
-                                    end_vel_norm=spec.end_vel_norm,
-                                    source_range_24=(spec.start_frame24, spec.end_frame24),
                                 ))
                             elif kind == "clip" and spec is not None:
                                 self._idle_bank.add_clip(IdleClip(spec[0], spec[1], frames, track))
@@ -805,6 +834,7 @@ class Coordinator:
                 finally:
                     with self._lock:
                         self._idle_cancel = None
+                        self._response_started = False
 
     def _begin_turn(self):
         if (self._stop.is_set() or self.state != "listening" or self._turn is not None
@@ -812,6 +842,8 @@ class Coordinator:
             return None
         self._last_interaction_mono = time.monotonic()
         self._turn = Turn(TemporaryDirectory(prefix="turn_", dir=self.runs))
+        if self._listener is not None:
+            self._listener.pending = None
         self.state = "thinking"
         return self._turn
 
@@ -890,10 +922,16 @@ class Coordinator:
                     if turn.cancel.is_set() or self._stop.is_set():
                         self.transcript.append(("sys", "PMM playback cancelled before it started."))
                 self._require_active(turn)
-                if not is_pmm:
+                if not is_pmm and not incremental:
                     turn.reply = reply
             if is_pmm:
                 self._stream_reply(turn, speech_segments(reply, min(260, self.A.MAX_TTS_CHARACTERS)), user_cue=user_cue)
+                return metrics
+            if incremental:
+                # A provider returning all the text at once can still stream
+                # its decoded frames. Waiting for the full sentence here
+                # leaves the reserved outgoing pose far behind the display.
+                self._stream_reply(turn, (reply,), user_cue=user_cue)
                 return metrics
             started = time.perf_counter()
             wav, via = self.A.synthesize(reply, Path(turn.files.name) / "speech.wav")
@@ -915,20 +953,12 @@ class Coordinator:
             turn.post_speech_intent = plan.post_speech_intent
             metrics["emotion"] = plan.label
             metrics["intent"] = plan.intent
-            speech_delta = self._speech_overlay_delta(
-                expected, user_cue=user_cue, expression_intent=plan.intent
-            )
-            mouth_proj = (
-                self._recorded_motion.mouth_subspace_factors()
-                if self._recorded_motion is not None else None
-            )
             frames, first, wall, track = self._render_visual(
                 wav, limit=expected, cancel=turn.cancel, emo=plan.as_float_input(),
                 prev_emo=plan.prev_as_tensor(), e_cfg_scale=plan.e_cfg_scale,
                 carry=carry, track_motion=True,
-                recorded_motion_delta=speech_delta,
                 reconcile_entry_carry=self._make_entry_reconciler(turn, user_cue),
-                entry_mouth_projector=mouth_proj,
+                **self._speech_motion(expected, reply, user_cue, plan.intent),
             )
             if not frames or len(frames) != expected:
                 raise RuntimeError("rendered %d frames, expected %d" % (len(frames), expected))
@@ -973,7 +1003,7 @@ class Coordinator:
                     return None
                 if not self._idle_bank.has_any:
                     return None
-                lead = int(round(max(2.0, min(6.0, self._decode_lead_frames))))
+                lead = int(round(max(2.0, min(9.0, self._decode_lead_frames))))
                 slot_now = self._session_slot()
                 res = self._idle_bank.reserve_handoff(
                     slot_now,
@@ -985,6 +1015,7 @@ class Coordinator:
                 if res is None:
                     return self._painted_carry()
                 turn.idle_bridge_frame = res["frame"]
+                turn.handoff_candidate = (res["frame"], res["track"], res["local_idx"])
                 turn.handoff_slot = res["handoff_slot"]
                 turn.handoff_carry = res["carry"]
                 turn.handoff_clip = res["clip_name"]
@@ -1000,7 +1031,9 @@ class Coordinator:
     def _start_speech_render(self, turn, speech_frames=None):
         with self._lock:
             self._require_active(turn)
-            if self._idle_cancel is not None:
+            # An already visible reaction must finish delivering its return
+            # frames. The entry reconciler will pick the exact painted pose.
+            if self._idle_cancel is not None and not self._response_started:
                 self._idle_cancel.set()
             self._awaiting_interrupt_bridge = False
             self._interrupt_return_carry = None
@@ -1034,6 +1067,43 @@ class Coordinator:
                 return self._idle_track.at(len(self._sil_seq) - 1)
             self._idle_next = None
             return self._painted_carry()
+
+    def _prepare_phrase_pause(self, turn):
+        """Prepare a return from the last syllable while waiting for more text or audio.
+
+        Only the turn worker calls this, between complete renders. It never
+        adds PCM to the speech clock. A timely next sentence discards the
+        unused return without changing either sentence.
+        """
+        import numpy as np
+        import soundfile as sf
+
+        with self._lock:
+            self._require_active(turn)
+            hub = self._idle_bank.hub_carry
+            if (self.state != "speaking" or self._recorded_motion is None or hub is None
+                    or turn.in_pause or turn.pause_clip is not None or not turn.parts
+                    or turn.queued_parts != len(turn.parts)):
+                return
+            request = turn.player.request
+            if request.total - request.consumed > .48 * self.audio.out_sr:
+                return
+            _, _, frames, track = turn.parts[-1]
+            if track is None or not frames:
+                return
+            carry = track.at(len(frames) - 1)
+        n = 18
+        wav = Path(turn.files.name) / "phrase-pause.wav"
+        sf.write(wav, np.zeros(n * 640, np.float32), 16000)
+        target = hub["prev_x"]
+        codes = self._recorded_motion.recovery(carry, target[0, -1].numpy(), n)
+        frames, _, _, track = self._render_visual(
+            wav, limit=n, cancel=turn.cancel, emo="neutral", e_cfg_scale=.90, carry=carry,
+            loop_target_tail=target, recorded_motion_override=codes)
+        with self._lock:
+            self._require_active(turn)
+            if len(frames) == n and track is not None:
+                turn.pause_clip = IdleClip("phrase_pause", "bridge", frames, track, turn_id=turn.id)
 
     def _stream_reply(self, turn, segments=None, *, user_cue=None):
         import numpy as np
@@ -1075,6 +1145,7 @@ class Coordinator:
                 try:
                     part = prepared.get(timeout=.05)
                 except Empty:
+                    self._prepare_phrase_pause(turn)
                     continue
                 if part is None:
                     if not turn.parts:
@@ -1094,8 +1165,15 @@ class Coordinator:
                     raise RuntimeError("response exceeds the playback limit")
                 sf.write(wav, pcm, sr)
                 count = len(pcm) // (sr // 25)
-                is_first_part = not turn.parts
-                if is_first_part:
+                part_index = len(turn.parts)
+                with self._lock:
+                    self._require_active(turn)
+                    turn.pause_clip = None
+                    resuming = turn.in_pause
+                    if resuming:
+                        carry = self._painted_carry()
+                new_entry = part_index == 0 or resuming
+                if part_index == 0:
                     carry = self._start_speech_render(turn, speech_frames=count)
                 anim_cfg = settings()["animation"]
                 emo_mode = anim_cfg.get("emotion_mode", "tone_gnm")
@@ -1109,9 +1187,8 @@ class Coordinator:
                 elif plan.post_speech_intent in ("amused", "warm", "joyful") and turn.post_speech_intent != "empathetic":
                     turn.post_speech_intent = plan.post_speech_intent
 
-                # Incremental streaming delivery on part 0: start playback safely once the
-                # first 8 decoded frames (320 ms headroom; GPU decodes at ~5x real-time) arrive
-                # instead of waiting for the entire sentence to finish rendering.
+                # The same prebuffer works for subsequent clauses. Slow synthesis
+                # must not also cost the entire next sentence's decode time.
                 prebuffer = min(count, 8)
                 live_frames: list = []
                 live_track_ref: list = [None]
@@ -1120,30 +1197,24 @@ class Coordinator:
                 def _on_track_ready(live_track):
                     live_track_ref[0] = live_track
 
-                def _on_part0_frames(_idx, batch):
+                def _on_part_frames(_idx, batch):
                     nonlocal stream_started
                     with self._lock:
                         if self._turn is not turn or turn.cancel.is_set() or self._stop.is_set():
                             return
                         live_frames.extend(batch)
-                        if stream_started and turn.queued_parts >= 1:
+                        if stream_started and turn.queued_parts > part_index:
                             turn.frames.extend(batch)
                         elif not stream_started and len(live_frames) >= prebuffer:
                             stream_started = True
-                            if turn.reconcile_mono is not None:
+                            if new_entry and turn.reconcile_mono is not None:
                                 dec_frames = (time.monotonic() - turn.reconcile_mono) * 25.0 + 1.0
-                                self._decode_lead_frames = 0.7 * self._decode_lead_frames + 0.3 * max(2.0, min(6.0, dec_frames))
+                                self._decode_lead_frames = .7*self._decode_lead_frames + .3*max(2., min(9., dec_frames))
                             turn.parts.append((sentence, pcm, live_frames, live_track_ref[0]))
-                            turn.wav = wav
-                            self.state = "ready"
+                            if part_index == 0:
+                                turn.wav = wav
+                                self.state = "ready"
 
-                speech_delta = self._speech_overlay_delta(
-                    count, user_cue=live_cue, expression_intent=plan.intent
-                )
-                mouth_proj = (
-                    self._recorded_motion.mouth_subspace_factors()
-                    if (is_first_part and self._recorded_motion is not None) else None
-                )
                 frames, ttff, wall, track = self._render_visual(
                     wav,
                     limit=count,
@@ -1153,26 +1224,25 @@ class Coordinator:
                     e_cfg_scale=plan.e_cfg_scale,
                     carry=carry,
                     track_motion=True,
-                    on_frames=_on_part0_frames if is_first_part else None,
-                    on_track_ready=_on_track_ready if is_first_part else None,
-                    recorded_motion_delta=speech_delta,
-                    reconcile_entry_carry=self._make_entry_reconciler(turn, live_cue) if is_first_part else None,
-                    entry_mouth_projector=mouth_proj,
+                    on_frames=_on_part_frames,
+                    on_track_ready=_on_track_ready,
+                    reconcile_entry_carry=self._make_entry_reconciler(turn, live_cue) if new_entry else None,
+                    **self._speech_motion(count, sentence, live_cue, plan.intent, first=new_entry),
                 )
                 if len(frames) != count:
                     raise RuntimeError(f"rendered {len(frames)} frames, expected {count}")
                 carry = track.at(count - 1) if track is not None else None
                 with self._lock:
                     self._require_active(turn)
-                    if is_first_part and stream_started:
+                    if stream_started:
                         # Sync any remaining frames (if callback didn't push tail) and attach final track.
                         already = len(live_frames)
                         if already < len(frames):
                             tail = frames[already:]
                             live_frames.extend(tail)
-                            if turn.queued_parts >= 1:
+                            if turn.queued_parts > part_index:
                                 turn.frames.extend(tail)
-                        turn.parts[0] = (sentence, pcm, live_frames, track)
+                        turn.parts[part_index] = (sentence, pcm, live_frames, track)
                     else:
                         turn.parts.append((sentence, pcm, frames, track))
                         if len(turn.parts) == 1:
@@ -1197,6 +1267,8 @@ class Coordinator:
 
     def _queue_speech_parts(self, turn):
         while turn.queued_parts < len(turn.parts):
+            if turn.in_pause and self._awaiting_handoff(turn):
+                return
             sentence, pcm, frames, _ = turn.parts[turn.queued_parts]
             if turn.queued_parts:
                 if turn.pmm_recorded:
@@ -1205,6 +1277,12 @@ class Coordinator:
                     queued = self.audio.extend_output(turn.player.request, pcm)
                 if not queued:
                     return
+                if turn.in_pause:
+                    # Until the next DAC segment actually starts, keep the
+                    # displayed join instead of replaying the last syllable.
+                    turn.resume_frame = len(turn.frames)
+                    turn.in_pause = False
+                    self._idle_bank.reset_playback()
             turn.frames.extend(frames)
             turn.queued_parts += 1
             turn.reply = f"{turn.reply} {sentence}".strip()
@@ -1239,6 +1317,7 @@ class Coordinator:
                 self._interrupt_return_carry = interrupted_carry
                 self._awaiting_interrupt_bridge = True
                 self._interrupt_wait_since = time.monotonic()
+                self._wake_idle.set()
                 LOG.info("turn %s interrupted mid-speech: queued recovery bridge from displayed frame", turn.id)
             else:
                 self._interrupt_return_carry = None
@@ -1259,6 +1338,7 @@ class Coordinator:
     def shutdown(self, timeout=30.0):
         with self._lock:
             self._stop.set()
+            self._wake_idle.set()
             self.cancel_turn()
             if self._idle_cancel is not None:
                 self._idle_cancel.set()
@@ -1278,19 +1358,24 @@ class Coordinator:
         if self.audio is not None:
             self.audio.close()
             self.audio.close_synthesis()
+        if self.vis is not None and hasattr(self.vis, "close"):
+            self.vis.close()
         self.vis = None
         self.chat.close()
         return True
 
+    def _awaiting_handoff(self, turn):
+        return (self._wait_for_paint and turn.handoff_candidate is not None
+                and (self._painted is None or self._painted[0] is not turn.idle_bridge_frame))
+
     def start_playback(self, *, wait_for_paint=False):
         with self._lock:
+            self._wait_for_paint = wait_for_paint
             if self.state != "ready" or self._turn is None:
                 return
             turn = self._turn
             slot_now = self._session_slot()
-            if (wait_for_paint and turn.idle_bridge_frame is not None
-                    and (self._painted is None or self._painted[0] is not turn.idle_bridge_frame)
-                    and (turn.handoff_slot is None or slot_now < turn.handoff_slot + 2)):
+            if self._awaiting_handoff(turn):
                 return
             # Log actual painted pose immediately before audio starts vs pose used to seed rendering.
             actual_carry = self._painted_carry()
@@ -1315,6 +1400,7 @@ class Coordinator:
                     raise RuntimeError("audio output unavailable")
                 turn.player = self.A.Player(turn.wav, system=self.audio)
                 turn.player.start()
+                turn.last_progress = time.perf_counter()
             except Exception as exc:
                 self.cancel_turn()
                 self.transcript.append(("sys", "playback refused: %s" % exc))
@@ -1341,6 +1427,20 @@ class Coordinator:
                              turn.id, anchor - self._clock_start,
                              turn.player.clock_read_uncertainty * 1000)
 
+    def _phrase_pause_frame(self, turn):
+        if not turn.in_pause:
+            self._idle_bank.queue_bridge(turn.pause_clip)
+            turn.pause_clip = None
+            turn.in_pause = True
+            turn.handoff_slot = turn.handoff_candidate = turn.idle_bridge_frame = None
+            turn.handoff_carry = turn.reconcile_mono = None
+        slot = self._session_slot()
+        if turn.handoff_candidate is not None and slot >= turn.handoff_slot:
+            self._candidate = turn.handoff_candidate
+        else:
+            self._candidate = self._idle_bank.frame_at(slot, state="listening")
+        return self._candidate[0], "phrase pause", 0.
+
     def current_frame(self):
         with self._lock:
             turn = self._turn
@@ -1348,13 +1448,21 @@ class Coordinator:
                 if turn.parts:
                     self._queue_speech_parts(turn)
                 stream = self.audio._out_stream
-                if stream is None or not stream.active:
+                request = turn.player.request
+                now = time.perf_counter()
+                # A callback can have submitted everything while the device
+                # clock is still stuck. Exempt gaps only after audible playback.
+                active = stream is not None and stream.active
+                played = active and turn.player.completed()
+                if request.consumed != turn.last_consumed or played:
+                    turn.last_progress, turn.last_consumed = now, request.consumed
+                if not active:
                     self.cancel_turn()
                     self.transcript.append(("sys", "audio output stopped during playback"))
-                elif time.perf_counter() - turn.player.t0 > turn.player.duration() + 5:
+                elif now - turn.last_progress > 5:
                     self.cancel_turn()
                     self.transcript.append(("sys", "audio output stalled during playback"))
-                elif turn.finished and turn.queued_parts == len(turn.parts) and turn.player.completed():
+                elif turn.finished and turn.queued_parts == len(turn.parts) and played:
                     self.chat.complete(turn.text, turn.reply)
                     if turn.pmm_recorded and not turn.playback_partial:
                         self.transcript.append(("sys", "PMM playback completed."))
@@ -1367,11 +1475,15 @@ class Coordinator:
                     self.state = "listening"
                     self._last_idx = -1
                     return self._hold_painted(), "speaking-tail", 0.0
+                elif turn.in_pause or (turn.pause_clip is not None and played):
+                    return self._phrase_pause_frame(turn)
                 else:
                     position = turn.player.pos()
                     if position is None:
                         return self._hold_painted(), "starting speech", 0.0
                     i = min(int(position * 25), len(turn.frames) - 1)
+                    if i < turn.resume_frame:
+                        return self._hold_painted(), "resuming speech", position
                     if i > self._last_idx + 1:
                         self.dropped += i - self._last_idx - 1
                     self._last_idx = i
@@ -1386,6 +1498,12 @@ class Coordinator:
                     return frame, "speaking", position
             if self.state in ("listening", "thinking", "rendering", "ready"):
                 slot = self._session_slot()
+                if (turn is not None and turn.handoff_candidate is not None
+                        and slot >= turn.handoff_slot):
+                    # Pin the outgoing pose if decoding ran late. Never play
+                    # beyond the seam and then jump backwards as audio starts.
+                    self._candidate = turn.handoff_candidate
+                    return self._candidate[0], self.state, 0.0
                 boundary = self._idle_slot + len(self._sil_seq)
                 if self._idle_next is not None and (not self._sil_seq or slot >= boundary):
                     starting = not self._sil_seq
@@ -1415,17 +1533,27 @@ class Coordinator:
                             return self._hold_painted(), self.state, 0.0
                         else:
                             self._awaiting_interrupt_bridge = False
-                    if (self._idle_bank.active_is_thinking()
-                            and (self.voice_provisional or self.state in ("listening", "rendering", "ready"))
-                            and not self._idle_bank.has_bridge):
-                        self._lookaway_exit_requested = True
                     live_cue = self.vision.cue() if self.vision is not None else None
+                    idle_state = self.state
+                    was_thinking = self._idle_bank.active_is_thinking()
+                    if self._listener is not None:
+                        self._listener.observe(slot, live_cue, self.voice_provisional,
+                                               self.chat.mind_activity(), self.state == "listening")
+                        if self.state == "listening" and self._listener.glance(
+                                slot, self._idle_bank.thinking_continues(slot)):
+                            idle_state = "thinking"
                     picked = self._idle_bank.frame_at(
                         slot,
-                        state=self.state,
+                        state=idle_state,
                         user_cue=live_cue,
                         hearing_user=self.voice_provisional,
                     )
+                    self._lookaway_exit_requested = (
+                        self.state == "listening" and self._idle_bank.active_is_thinking()
+                        and (self.voice_provisional or idle_state == "listening"))
+                    if (idle_state == "thinking" and self.state == "listening" and not was_thinking
+                            and self._idle_bank.active_is_thinking()):
+                        self._listener.glanced(slot)
                     if picked is not None:
                         frame, track, local = picked
                         dec = self._idle_bank.last_decision
@@ -1434,9 +1562,9 @@ class Coordinator:
                             if cur_key != self._last_logged_idle_clip:
                                 self._last_logged_idle_clip = cur_key
                                 LOG.info(
-                                    "idle clip: name=%s mood=%s id=%s range24=%s tag=%s reason=%s slot=%d state=%s hearing=%s",
+                                    "idle clip: name=%s mood=%s id=%s tag=%s reason=%s slot=%d state=%s hearing=%s",
                                     dec.get("clip_name"), dec.get("mood"), dec.get("clip_id"),
-                                    dec.get("source_range_24"), dec.get("expression_tag"),
+                                    dec.get("expression_tag"),
                                     dec.get("reason"), slot, self.state, self.voice_provisional,
                                 )
                         self._candidate = (frame, track, local)
@@ -1517,7 +1645,6 @@ def main_ui():
     from PySide6.QtGui import QImage, QPainter, QPixmap
     from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                    QMainWindow, QPushButton, QTextEdit, QVBoxLayout, QWidget)
-    import cv2
     from app.ui.presentation import Profile
     from app.ui.theme import (ToggleSwitch, apply_studio_theme, format_transcript_html,
                               state_badge_spec)

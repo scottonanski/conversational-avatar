@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
-"""stateful_float.py — experimental persistent-motion subclass of FLOAT.
+"""Persistent FLOAT sampler adapted from Fast-FLOAT's SamplerMixin.
 
-Upstream `fast-float/fast_float/models/float/sampler.py::SamplerMixin.sample`
-(fast-float @ depth-1 clone, 2026-12-05), COPIED with three marked changes:
-
-  [STATE-1] t==0 init reads self._carry_state (prev_x/prev_wa/seam from the
-            previous request) instead of zeros/None.
-  [STATE-2] per-chunk tails recorded to self._last_tails for the next request.
-  [STATE-3] full-clip wa tail recorded (prev_wa source for gapless audio).
-
-Everything else is byte-faithful to upstream. With _carry_state=None the
-output must match upstream sample() (verified by test below).
+Carry over motion and audio history, reconcile the painted seam and apply
+optional recorded motion before recording the exact samples for decoding.
 """
 import contextlib
+from concurrent.futures import CancelledError
 import math
 import sys
 from pathlib import Path
@@ -43,8 +36,9 @@ class StatefulFLOAT(FLOAT):
     _ref_enc_cache = None
     _prev_emo_vec = None
     _loop_target_tail = None
+    _motion_refiner = None
+    _ctc_head = None
     _recorded_motion_override = None
-    _recorded_motion_delta = None
     _reconcile_entry_carry = None
     _entry_mouth_projector = None
 
@@ -69,7 +63,12 @@ class StatefulFLOAT(FLOAT):
 
     @torch.no_grad()
     def sample(self, data, a_cfg_scale=10.0, r_cfg_scale=1.0, e_cfg_scale=10.0,
-               emo=None, nfe=10, seed=None, seeds=None, s_r=None):
+               emo=None, nfe=10, seed=None, seeds=None, s_r=None, cancel=None):
+        def check_cancel():
+            if cancel is not None and cancel.is_set():
+                raise CancelledError()
+
+        check_cancel()
         rank = getattr(self.opt, "rank", 0)
         device = f"cuda:{rank}" if torch.cuda.is_available() else "cpu"
         cur_stream = torch.cuda.current_stream(device) if torch.cuda.is_available() else None
@@ -102,9 +101,22 @@ class StatefulFLOAT(FLOAT):
             time = torch.linspace(0, 1, steps, device=device)
             # encoding audio first with whole audio
             a = a.to(device)
-            with timed("audio_encode", gpu=True):
+            refiner = self._motion_refiner
+            align = refiner is not None and refiner.cues and self._ctc_head is not None and B == 1
+            # Tap only this request's eager encoder. Keep ONNX/compiled
+            # inference intact and fall back to native-rate alignment there.
+            capture = contextlib.nullcontext()
+            hidden = []
+            if align and getattr(self.audio_encoder, "_mode", "eager") == "eager":
+                capture = self.audio_encoder.wav2vec2.register_forward_hook(
+                    lambda module, inputs, output: hidden.append(output.last_hidden_state))
+            with capture, timed("audio_encode", gpu=True):
                 wa = self.audio_encoder.inference(a, seq_len=math.ceil(
                     a.shape[-1] * self.opt.fps / self.opt.sampling_rate))
+            check_cancel()
+            if align:
+                refiner.align(a, self.audio_encoder.wav2vec2, self._ctc_head,
+                              hidden.pop() if hidden else None)
             if isinstance(emo, torch.Tensor):
                 we = emo.to(device=device, dtype=torch.float32)
                 if we.ndim == 1:
@@ -174,7 +186,6 @@ class StatefulFLOAT(FLOAT):
             if pwe.shape[0] != B and pwe.shape[0] == 1:
                 pwe = pwe.expand(B, -1, -1)
             if pwe.shape == we.shape:
-                total_len = self.num_prev_frames + self.num_frames_for_clip
                 ramp_frames = min(14, self.num_frames_for_clip)
                 u = torch.linspace(0.0, 1.0, ramp_frames, device=device, dtype=we.dtype)
                 alpha = 0.5 * (1.0 - torch.cos(math.pi * u))
@@ -192,8 +203,6 @@ class StatefulFLOAT(FLOAT):
         self._loop_target_tail = None
         recorded_override = self._recorded_motion_override
         self._recorded_motion_override = None
-        recorded_delta = self._recorded_motion_delta
-        self._recorded_motion_delta = None
         reconcile_entry_carry = self._reconcile_entry_carry
         self._reconcile_entry_carry = None
         entry_mouth_projector = self._entry_mouth_projector
@@ -204,12 +213,6 @@ class StatefulFLOAT(FLOAT):
                 recorded_override = recorded_override.unsqueeze(0)
             if recorded_override.shape[0] == 1 and B > 1:
                 recorded_override = recorded_override.expand(B, -1, -1)
-        if recorded_delta is not None:
-            recorded_delta = torch.as_tensor(recorded_delta, device=device, dtype=torch.float32)
-            if recorded_delta.ndim == 2:
-                recorded_delta = recorded_delta.unsqueeze(0)
-            if recorded_delta.shape[0] == 1 and B > 1:
-                recorded_delta = recorded_delta.expand(B, -1, -1)
         noise_gens = None
         if seeds is not None:
             if len(seeds) != B:
@@ -244,6 +247,7 @@ class StatefulFLOAT(FLOAT):
         T = math.ceil(a.shape[-1] * self.opt.fps / self.opt.sampling_rate)
         # NOTE: upstream recomputes T identically here (dup line kept faithful).
         for t in range(0, math.ceil(T / self.num_frames_for_clip)):
+            check_cancel()
             x0 = _initial_noise(noise_gens, B, self.num_frames_for_clip, self.opt.dim_w, device)
             if t == 0:
                 # ---- [STATE] verified exact history; never zeros away real motion ----
@@ -285,6 +289,7 @@ class StatefulFLOAT(FLOAT):
             def sample_chunk(tt, zt, _ac=_audio_cat, _rc=_ref_cat, _ec=ec_step,
                               _pxc=_prev_x_cat, _pwc=_prev_wa_cat, _wa=wa_t,
                               _px=prev_x_t, _pwa=prev_wa_t, _we=we_step):
+                check_cancel()
                 out = self.fmt.forward_with_cfv(
                     t=tt.unsqueeze(0), x=zt, wa=_wa, wr=r_s, we=_we,
                     prev_x=_px, prev_wa=_pwa, a_cfg_scale=a_cfg_scale,
@@ -312,16 +317,9 @@ class StatefulFLOAT(FLOAT):
                     raise ImportError("torchdiffeq is required")
                 with timed("ode_solve", gpu=True, chunk=t, batch=B):
                     trajectory_t = odeint(sample_chunk, x0, time, **self.odeint_kwargs)
+                check_cancel()
                 sample_t = trajectory_t[-1]
                 sample_t_trim = sample_t[:, :frames_remaining] if frames_remaining < sample_t.shape[1] else sample_t
-                if recorded_delta is not None:
-                    end_d = min(chunk_start + sample_t_trim.shape[1], recorded_delta.shape[1])
-                    if end_d > chunk_start:
-                        sample_t_trim = sample_t_trim.clone()
-                        d_slice = recorded_delta[:, chunk_start:end_d].to(
-                            device=sample_t_trim.device, dtype=sample_t_trim.dtype
-                        )
-                        sample_t_trim[:, : end_d - chunk_start] = sample_t_trim[:, : end_d - chunk_start] + d_slice
             samples_len = sample_t_trim.shape[1]
             decoded_length += samples_len
             # Pre-decode latent-space entry reconciliation: if the live idle bank advanced while
@@ -416,6 +414,10 @@ class StatefulFLOAT(FLOAT):
                     u = torch.linspace(0.0, 1.0, blend_len, device=sample_t_trim.device, dtype=sample_t_trim.dtype)
                     w = (0.5 * (1.0 - torch.cos(math.pi * u))).view(1, blend_len, 1)
                     sample_t_trim[:, start_idx:] = (1.0 - w) * sample_t_trim[:, start_idx:] + w * tgt_full
+            # Match the actual post-ODE, reconciled, seam-blended mouth.
+            # History, MotionTrack and StyleGAN must see exactly the same samples.
+            if refiner is not None and recorded_override is None:
+                sample_t_trim = refiner(sample_t_trim, chunk_start)
             # ---- [STATE] roll actual generated frames; exact shapes always ----
             # wa_t is this chunk's window; [:samples_len] keeps only the
             # EMITTED frames so motion and audio history stay aligned even

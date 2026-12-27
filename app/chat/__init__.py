@@ -59,6 +59,10 @@ class ChatSession:
             self._mind = MerkleMindRuntime(is_interaction_busy=self._mind_busy_cb)
         return self._mind
 
+    def mind_activity(self):
+        mind = self._mind
+        return mind.activity if self.backend == "pmm" and mind is not None else None
+
     def mind_status(self):
         if self.backend != "pmm":
             return None

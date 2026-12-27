@@ -84,6 +84,45 @@ _CONCERN_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Keep character offsets stable for the speech aligner. Scope denials to
+# the next cue, without crossing punctuation, a subject change or "but".
+_DENIAL = re.compile(
+    r"\b(?:not|never|no|nothing|don't|isn't|wasn't|didn't|aren't|weren't|stop|quit|without)"
+    r"(?:\s+(?:really|very|at all|a|the|any|another|more|quite|exactly|that|even|particularly|"
+    r"want|need|to|hear|tell|telling|making|me|reason|for|going|be|feel|so|too|being)){0,5}\s+$",
+    re.I,
+)
+_CUE_PATTERNS = (_HAPPY_RE, _AMUSED_REPLY_RE, _HUMOR_USER_RE, _CONCERN_RE, _SAD_RE, _SURPRISE_RE)
+
+
+def normalize_apostrophes(text: str) -> str:
+    return text.replace("’", "'").replace("‘", "'")
+
+
+def denied_cue(text: str, start: int) -> bool:
+    denial = _DENIAL.search(text, 0, start)
+    if denial and denial.group().lower().startswith("stop"):
+        return not re.search(r"\b(?:can't|couldn't|cannot|could not)\s+$", text[:denial.start()], re.I)
+    return bool(denial)
+
+
+def affect_text(text: str) -> str:
+    """Mask denied expressions for both tone and word-level facial accents."""
+    original = normalize_apostrophes(text)
+    result = list(original)
+    for pattern in _CUE_PATTERNS:
+        for match in pattern.finditer(original):
+            if denied_cue(original, match.start()):
+                result[match.start():match.end()] = " " * len(match.group())
+    return "".join(result)
+
+
+def declined_positive(text: str) -> int | None:
+    """Locate rejected humour or warmth, keeping the original word index."""
+    text = normalize_apostrophes(text)
+    return next((m.start() for pattern in (_HUMOR_USER_RE, _AMUSED_REPLY_RE, _HAPPY_RE)
+                 for m in pattern.finditer(text) if denied_cue(text, m.start())), None)
+
 
 def _normalize(weights: list[float]) -> tuple[float, ...]:
     clipped = [max(0.0, float(v)) for v in weights]
@@ -203,6 +242,9 @@ class EmotionController:
             self._last_ts = t_now
             return EmotionPlan(self._state, prev, 0.9, "calm", mode=norm_mode)
 
+        declines = declined_positive(reply) is not None or declined_positive(user) is not None
+        reply = affect_text(reply)
+        user = affect_text(user)
         r_happy = len(_HAPPY_RE.findall(reply))
         r_support = len(_SUPPORTIVE_RE.findall(reply))
         r_sad = len(_SAD_RE.findall(reply))
@@ -220,13 +262,22 @@ class EmotionController:
             r_surprise += 1
 
         heavy_context = (r_sad >= 1) or (r_concern >= 1) or (u_sad >= 1) or (u_concern >= 1)
+        serious = declines and not (r_happy or r_amused or u_humor or heavy_context)
         amused_context = (not heavy_context) and ((u_humor >= 1) or (r_amused >= 1))
 
         # Build calibrated target distribution (never harsh 100% one-hot).
         e_cfg = float(base_e_cfg)
         intent = "calm"
         post_speech_intent = "neutral"
-        if r_sad >= 1 and r_sad >= r_happy:
+        if serious:
+            # When the interlocutor asks for the joking to stop, the last
+            # laugh must not persist through the acknowledgement. Keep
+            # the visible transition but shorten its emotional carry.
+            target = _vec(neutral=.84, sad=.16)
+            prev = _blend(target, prev, .30)
+            intent = "serious"
+            e_cfg = min(1.05, base_e_cfg)
+        elif r_sad >= 1 and r_sad >= r_happy:
             intensity = min(0.62, 0.42 + 0.10 * (r_sad - 1))
             target = _vec(sad=intensity, neutral=1.0 - intensity)
             e_cfg = min(1.20, max(0.95, base_e_cfg * 0.95))
@@ -238,7 +289,7 @@ class EmotionController:
             e_cfg = min(1.15, max(0.92, base_e_cfg * 0.92))
             intent = "concerned"
             post_speech_intent = "empathetic"
-        elif r_support >= 1 and heavy_context:
+        elif heavy_context and (r_support >= 1 or (r_happy and (u_concern or u_sad))):
             # Grounded, gentle encouragement after a heavy user disclosure: soft warmth, not big grin.
             target = _vec(happy=0.26, sad=0.14, neutral=0.60)
             e_cfg = min(1.10, max(0.90, base_e_cfg * 0.90))
@@ -294,7 +345,7 @@ class EmotionController:
 
         # Apply fresh GNM facial cue strictly as weak contextual evidence (never blind mirroring).
         cue = (user_cue or "").strip().lower()
-        if cue == "smiling" and not heavy_context:
+        if cue == "smiling" and not heavy_context and not serious:
             target = _blend(target, _vec(happy=0.52, neutral=0.48), 0.24)
         elif cue == "surprised" and not heavy_context:
             target = _blend(target, _vec(surprise=0.48, neutral=0.52), 0.20)

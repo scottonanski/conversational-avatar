@@ -27,6 +27,83 @@ class TurnLifecycle(unittest.TestCase):
         self.co.audio._out_stream = SimpleNamespace(active=True, time=0.0)
         self.co.state = "listening"
 
+    def _play_first_clause(self):
+        co = self.co
+        turn = co._begin_turn()
+        pcm = np.full(960 * 6, .25, np.float32)
+        turn.wav = Path(turn.files.name) / "one.wav"
+        sf.write(turn.wav, pcm, 24000)
+        turn.parts.append(("One.", pcm, list(range(6)), None))
+        turn.finished = False
+        co.state = "ready"
+        co.start_playback(wait_for_paint=True)
+        self.assertEqual(co.state, "speaking")
+        return turn
+
+    def test_audio_stall_requires_unplayed_samples(self):
+        turn = self._play_first_clause()
+        turn.last_progress -= 6.
+        self.co.current_frame()
+        self.assertTrue(turn.cancel.is_set())
+        self.assertIsNone(self.co._turn)
+
+    def test_audio_stall_after_last_callback_still_needs_the_dac_clock(self):
+        turn = self._play_first_clause()
+        self.co.audio._fill(np.empty(6 * 960, np.float32), dac_time=1.)
+        self.assertTrue(turn.player.request.completed)
+        self.assertFalse(turn.player.completed())
+        self.co.current_frame()
+        turn.last_progress -= 6.
+        self.co.current_frame()
+        self.assertTrue(turn.cancel.is_set())
+        self.assertIn(("sys", "audio output stalled during playback"), self.co.transcript)
+
+    def test_streamed_pause_preserves_clock_and_waits_for_resume_pose(self):
+        from app.animation.idle_bank import IdleClip
+        co = self.co
+        turn = self._play_first_clause()
+        first = turn.player.request
+        stream = co.audio._out_stream
+        for index in range(6):
+            stream.time = 1. + index * .04 + .001
+            co.audio._fill(np.empty(960, np.float32), dac_time=1. + index * .04)
+            self.assertEqual(co.current_frame()[0], index)
+            co.mark_painted(co._candidate)
+        stream.time = 10.
+        self.assertEqual(first.consumed, 6 * 960)
+        turn.last_progress -= 9.
+        # Position holds at the end of the clause while the motion clock
+        # keeps advancing from the last actually rendered syllable.
+        track = SimpleNamespace(at=lambda j: {"seam": j})
+        turn.pause_clip = IdleClip("pause", "bridge", list(range(20, 45)), track)
+        co._idle_bank.transition_cost = None
+        with patch.object(co, "_session_slot", return_value=100) as clock:
+            self.assertEqual(co.current_frame()[:2], (20, "phrase pause"))
+            co.mark_painted(co._candidate)
+            clock.return_value += 4
+            self.assertEqual(co.current_frame()[0], 24)
+            co.mark_painted(co._candidate)
+            self.assertEqual(co._make_entry_reconciler(turn)()["seam"], 7)
+            pcm = np.full(2 * 960, .5, np.float32)
+            turn.parts.append(("Two.", pcm, [6, 7], None))
+            turn.finished = True
+            clock.return_value += 3
+            self.assertEqual(co.current_frame()[0], 27)
+            self.assertEqual(first.total, 6*960)
+            co.mark_painted(co._candidate)
+            self.assertEqual(co.current_frame()[0], 27)
+            self.assertEqual(first.total, 8*960)
+            self.assertEqual(turn.frames, list(range(8)))
+            samples = np.empty(960, np.float32)
+            co.audio._fill(samples, dac_time=10.03)
+            self.assertEqual(samples[0], .5)
+            self.assertEqual(co.current_frame()[0], 27)
+            stream.time = 10.04
+            self.assertEqual(co.current_frame()[0], 6)
+            self.assertFalse(turn.in_pause)
+            self.assertFalse(turn.cancel.is_set())
+            self.assertEqual(co.dropped, 0)
+
     def test_playback_uses_turn_wav_and_finishes_fractional_frame(self):
         path = Path(self.tmp.name)
         wav = path / "utt_100.wav"
@@ -223,6 +300,63 @@ class TurnLifecycle(unittest.TestCase):
 
 
 class RenderLifecycle(unittest.TestCase):
+    def test_desktop_decodes_in_order_and_can_interrupt_inside_a_long_chunk(self):
+        from concurrent.futures import CancelledError
+        import torch
+        from app.animation.visual import RealtimeInference
+
+        runner = RealtimeInference.__new__(RealtimeInference)
+        self.addCleanup(runner.close)
+        runner.use_amp_fp16 = False
+        runner.data_processor = SimpleNamespace(preprocess=lambda *_: {"s": torch.zeros(1)})
+        decoded = []
+        delivered = []
+        workers = []
+        cancel = threading.Event()
+
+        def sample(data, **options):
+            workers.append(threading.current_thread())
+            self.assertIs(options["cancel"], cancel)
+            self.assertEqual(float(data["r_s"]), 1.)
+            yield torch.arange(5).reshape(5, 1)
+            yield torch.arange(5, 8).reshape(3, 1)
+
+        def decode(ae, features, batch):
+            decoded.extend(batch.flatten().tolist())
+            return batch
+
+        runner.model = SimpleNamespace(
+            opt=SimpleNamespace(fps=25), _cuda_device=lambda: "cpu",
+            encode_image_into_latent=lambda s: (s, s, []),
+            motion_autoencoder=SimpleNamespace(dec=SimpleNamespace(direction=lambda p: p + 1)),
+            sample=sample, _decode_u8=decode)
+
+        def show(index, batch, ms):
+            self.assertEqual(ms, index * 40)
+            self.assertEqual(index, len(delivered))
+            self.assertLessEqual(len(batch), 2)
+            delivered.extend(batch.flatten().tolist())
+            if len(delivered) == 2 and interrupt:
+                cancel.set()
+
+        for interrupt in (True, False):
+            decoded.clear()
+            delivered.clear()
+            cancel.clear()
+            options = dict(ref_path="face", audio_path="line", cancel=cancel,
+                           dispatcher=SimpleNamespace(dispatch=show))
+            if interrupt:
+                with self.assertRaises(CancelledError):
+                    runner.run_inference(**options)
+            else:
+                runner.run_inference(**options)
+            self.assertEqual(decoded, list(range(2 if interrupt else 8)))
+            self.assertEqual(delivered, decoded)
+        self.assertIs(workers[0], workers[1])
+        self.assertIsNot(workers[0], threading.current_thread())
+        runner.close()
+        self.assertFalse(workers[0].is_alive())
+
     def test_dispatcher_closes_on_exception_and_renderer_accepts_next_request(self):
         from app.animation.visual import VisualEngine
 

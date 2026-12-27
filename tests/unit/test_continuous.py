@@ -67,6 +67,33 @@ class ContinuousPresentation(TestCase):
 
 
 class HandsFree(TestCase):
+    def test_pending_word_at_endpoint_gets_one_onset_window(self):
+        # The classifier can lag the sound by a block. Steady background
+        # sound should still end the utterance at the normal boundary.
+        detector = VoiceActivity.__new__(VoiceActivity)
+
+        def feed(probability, level, count=1):
+            detector.session = SimpleNamespace(
+                run=lambda *_: (np.array([probability]), detector._h, detector._c))
+            return detector.feed(np.full(count * detector.samples, level, np.float32))
+
+        for ending in ("quiet", "word", "noise"):
+            with self.subTest(ending=ending):
+                detector.reset()
+                self.assertIsNone(feed(.9, .05, 8))
+                self.assertIsNone(feed(.1, .001, detector.end_blocks-1))
+                if ending == "quiet":
+                    self.assertIsNotNone(feed(.1, .001))
+                else:
+                    self.assertIsNone(feed(.1, .015))
+                    if ending == "noise":
+                        self.assertIsNotNone(feed(.1, .015, detector.onset_grace))
+                    else:
+                        self.assertIsNone(feed(.9, .04, 8))
+                        result = feed(.1, .001, detector.end_blocks)
+                        self.assertEqual(len(result), (16+detector.end_blocks+3)*detector.samples)
+                self.assertFalse(detector.provisional)
+
     def test_audio_gate_covers_dac_drain_even_when_last_callback_was_submitted(self):
         system = audio.AudioSystem()
         system._out_stream = SimpleNamespace(active=True, time=1.0)

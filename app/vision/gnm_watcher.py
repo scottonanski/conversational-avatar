@@ -159,7 +159,8 @@ class GNMWatcher:
             return dict(self._latest)
 
     def cue(self) -> str | None:
-        snap = self.snapshot()
+        # Live facial feedback should never react to a stale webcam frame.
+        snap = self.snapshot(max_age_s=.5)
         if not snap or not snap.get("present"):
             return None
         return snap.get("cue")
@@ -218,7 +219,7 @@ class GNMWatcher:
                 cue = latest.get("cue", "attentive")
                 yaw = latest.get("yaw", 0.0)
                 return f"{cue}{cam_tag} (yaw {yaw:+.0f}°)"
-            return f"cam live (no face)" if latest.get("has_image") else "away"
+            return "cam live (no face)" if latest.get("has_image") else "away"
         return state
 
     def stop(self, timeout: float = 2.0) -> None:

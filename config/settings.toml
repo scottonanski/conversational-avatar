@@ -55,9 +55,9 @@ a_cfg_scale = 2.5
 e_cfg_scale = 1.2
 emotion_mode = "tone_gnm"
 cached_idle = true
-# Opt-in offline-extracted recorded motion (default off; build cache with scripts/build_motion_cache.py).
+# KATE's all-frame motion model drives the original portrait decoder. See docs/learned-motion.md.
 recorded_motion = true
-recorded_motion_cache = ".app-data/recorded_motion/motion_cache.npz"
+recorded_motion_cache = ".app-data/recorded_motion/performance_v2.npz"
 recorded_motion_speech = true
 recorded_motion_speech_weight = 0.45
 

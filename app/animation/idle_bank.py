@@ -1,21 +1,13 @@
-"""Forward-only latent-closed multi-clip idle & listening motion graph for StatefulFLOAT.
+"""Forward-only idle gestures, selected from the pose last displayed.
 
-Eliminates reversed boomerang blinks and recognizable 2-second loops while keeping
-steady-state idle GPU consumption at ~0%:
-
-  1. A small bank of diverse forward-only clips (either native StatefulFLOAT idle specs or
-     opt-in offline-extracted recorded motion segments evaluated at 25 Hz via PCHIP) is
-     rendered once via native StatefulFLOAT.
-  2. Every clip starts from the exact same calm neutral hub latent tail and smoothly
-     converges back to that hub tail in FLOAT's 512-D motion latent space BEFORE
-     StyleGAN2 decoding — so every frame is a sharp, authentic FLOAT frame and any
-     clip transitions seamlessly forward into any other clip with zero pixel crossfades.
-  3. Exiting speech renders a brief 1.0 s forward return bridge from the final spoken
-     carry directly onto the hub tail, handing cleanly back into the zero-GPU bank.
+The idle worker renders each gesture once, from the same neutral FLOAT
+state and back to it. The controller chooses the next gesture from the
+user cue, recent takes and predicted velocity. Speech and cancellation
+use a new return trajectory from the last painted frame.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import random
 from typing import Any
 
@@ -36,12 +28,53 @@ class IdleClip:
     track: Any
     clip_id: int | None = None
     expression_tag: str = "calm"
-    recorded: bool = False
-    start_pose_norm: float = 0.0
-    end_pose_norm: float = 0.0
-    end_vel_norm: float = 0.0
     turn_id: str | None = None
-    source_range_24: tuple[int, int] | None = None
+
+
+@dataclass
+class ReturnWindow:
+    clip: IdleClip
+    start: int
+    slot: int
+
+    @property
+    def carry(self):
+        return self.clip.track.at(self.start - 1)
+
+
+@dataclass
+class ListeningWindow(ReturnWindow):
+    event: Any
+    inserted: IdleClip | None = None
+
+    def original(self):
+        import numpy as np
+        track = self.clip.track
+        last = len(self.clip.frames)-1
+        return np.stack([track.at(min(i, last))["seam"][0, -1].numpy()
+                         for i in range(self.start, self.start+self.event.length)])
+
+
+class _ResponseTrack:
+    """Expose the actual listening samples, including history after a response."""
+
+    def __init__(self, base, start, track, count):
+        self.base, self.start, self.track, self.count = base, start, track, count
+
+    def at(self, index):
+        i = index-self.start
+        if 0 <= i < self.count:
+            return self.track.at(i)
+        carry = self.base.at(index)
+        past = i-self.count+1
+        if 0 < past < carry["prev_x"].shape[1]:
+            # After the insert, the history can still include its tail.
+            import torch
+            tail = self.track.at(self.count-1)
+            for key in ("prev_x", "prev_wa"):
+                carry[key] = torch.cat([tail[key][:, past:], carry[key][:, -past:]], dim=1)
+            carry["seam"] = carry["prev_x"][:, -2:].contiguous()
+        return carry
 
 
 class IdleMotionBank:
@@ -52,6 +85,8 @@ class IdleMotionBank:
         self.hub_carry: dict | None = None
         self.clips: dict[str, IdleClip] = {}
         self._recorded_specs: list[Any] = []
+        self.transition_cost = None
+        self.painted_seam = None
         self._bridge: IdleClip | None = None
         self._reserved_next: IdleClip | None = None
         self._active: IdleClip | None = None
@@ -60,9 +95,11 @@ class IdleMotionBank:
         self._last_mood: str | None = None
         self._last_clip_id: int | None = None
         self._recent_names: list[str] = []
+        self._seen_thinking: set[str] = set()
         self._recent_clip_ids: list[int] = []
         self._preferred_expression_tag: str | None = None
         self.last_decision: dict[str, Any] | None = None
+        self.last_response = None
 
     @property
     def has_any(self) -> bool:
@@ -78,12 +115,95 @@ class IdleMotionBank:
     def active_clip_name(self) -> str | None:
         return self._active.name if self._active is not None else None
 
+    def can_respond(self, slot, listener):
+        event = listener.available(slot)
+        if not event:
+            return False
+        clip = self._active
+        start = slot-self._active_slot+6+event.length//10
+        return (clip is not None and clip.mood == "listening" and clip.track is not None
+                and self._bridge is None and self._reserved_next is None
+                and 0 < start < len(clip.frames))
+
+    def response_window(self, slot, listener):
+        """Render against the known future of the active clip without pausing it."""
+        clip = self._active
+        if not self.can_respond(slot, listener):
+            return None
+        # Reserve a runway for the initial decoded batch. If that misses,
+        # leave the cached trajectory untouched.
+        lead = 6 + listener.pending.length//10
+        start = slot-self._active_slot+lead
+        event = listener.take(slot)
+        return ListeningWindow(clip, start, slot+lead, event) if event else None
+
+    def thinking_continues(self, slot):
+        return self.active_is_thinking() and slot < self._active_slot + len(self._active.frames)
+
+    def plan_return(self, slot, length):
+        """Start a faster return only if it beats the gesture's natural exit."""
+        if not self.active_is_thinking() or self._active.track is None or self._reserved_next:
+            return None
+        start = slot - self._active_slot + 7
+        if start <= 0 or start + length >= len(self._active.frames):
+            return None
+        return ReturnWindow(self._active, start, slot + 7)
+
+    def accept_return(self, window, frames, track, now):
+        if (self._active is not window.clip or self._active_slot != window.slot-window.start
+                or self._bridge or self._reserved_next or now > window.slot or track is None):
+            return False
+        # Keep displaying the original lead-in up to the precise pose
+        # used for prediction. The cached clip is available for future looks.
+        path = _ResponseTrack(window.clip.track, window.start, track, len(frames))
+        self._active = IdleClip("lookaway_exit", "bridge", window.clip.frames[:window.start]+frames, path)
+        return True
+
+    def accept_response(self, window, frames, track, now, *, streaming=False):
+        """Publish a contiguous prefix once, then append only unseen future frames.
+
+        Frames and their sampler history must advance together. Each event
+        belongs to one visit to the clip, never the cached master.
+        """
+        count = len(frames)
+        length = window.event.length
+        if count > length or count < (min(10, length) if streaming else length):
+            return False
+        if window.inserted is not None:
+            active = window.inserted
+            previous = active.track.count
+            if (self._active is not active or self._active_slot != window.slot-window.start
+                    or track is not active.track.track or count < previous
+                    or self._bridge is not None or self._reserved_next is not None):
+                return False
+            if count == previous:
+                return True
+            if now > window.slot + previous:
+                return False
+            start = window.start + previous
+            active.frames[start:window.start+count] = frames[previous:]
+            active.track.count = count
+            return True
+        if (self._active is not window.clip or self._active_slot != window.slot-window.start
+                or self._bridge is not None or self._reserved_next is not None
+                or now > window.slot or track is None):
+            return False
+        # A shallow private copy keeps the reusable listening gestures pristine.
+        start = window.start
+        private = list(window.clip.frames)
+        private[start:start+count] = frames
+        combined = _ResponseTrack(window.clip.track, start, track, count)
+        self._active = replace(window.clip, frames=private, track=combined)
+        window.inserted = self._active
+        self.last_response = (window.slot, window.event)
+        return True
+
     def set_preferred_expression(self, tag: str | None) -> None:
         """Hint the next attentive listening pick (e.g. gentle warmth after a cheerful reply)."""
         self._preferred_expression_tag = tag
 
     def set_recorded_specs(self, specs: list[Any]) -> None:
-        """Register opt-in recorded idle/thinking segment specs (empty list keeps standard specs)."""
+        """Register the trained idle gestures. An empty list selects the plain FLOAT fallback."""
         self._recorded_specs = list(specs or [])
 
     def next_missing_recorded_spec(self):
@@ -142,10 +262,11 @@ class IdleMotionBank:
             "mood": clip.mood,
             "clip_id": clip.clip_id,
             "expression_tag": clip.expression_tag,
-            "source_range_24": list(clip.source_range_24) if clip.source_range_24 else None,
             "reason": reason,
         }
         if clip.mood != "bridge":
+            if clip.mood == "thinking":
+                self._seen_thinking.add(clip.name)
             self._last_name = clip.name
             self._last_mood = clip.mood
             self._last_clip_id = clip.clip_id
@@ -181,7 +302,17 @@ class IdleMotionBank:
                 # Penalize recently played thinking takes across states so no gesture repeats mechanically.
                 recent_set = set(self._recent_names[-3:])
                 fresh = [c for c in non_repeat if c.name not in recent_set]
-                return self._rng.choice(fresh or non_repeat)
+                options = fresh or non_repeat
+                if self.transition_cost:
+                    # Sample without replacement, then start a fresh cycle.
+                    # Keep pose/velocity matching within the eligible set.
+                    unseen = [c for c in non_repeat if c.name not in self._seen_thinking]
+                    if not unseen:
+                        self._seen_thinking.clear()
+                    options = unseen or options
+                    weights = [1/(.25+self.transition_cost(self.painted_seam, c)) for c in options]
+                    return self._rng.choices(options, weights=weights, k=1)[0]
+                return self._rng.choice(options)
             # Only 1 thinking clip exists: allow it if we didn't just play it back-to-back,
             # otherwise interleave an attentive listening clip before thinking again.
             if self._last_name != thinking[0].name or not listening:
@@ -227,8 +358,8 @@ class IdleMotionBank:
             # Penalize repeating recent source clip IDs across states.
             if c.clip_id is not None and c.clip_id in recent_ids:
                 w *= 0.65
-            # Slightly favor lower entry pose/velocity mismatch for extra-smooth hub transitions.
-            w /= (1.0 + 0.08 * c.start_pose_norm + 0.02 * c.end_vel_norm)
+            if self.transition_cost:
+                w /= .25 + self.transition_cost(self.painted_seam, c)
             weights.append(max(0.1, w))
 
         return self._rng.choices(candidates, weights=weights, k=1)[0]
@@ -277,6 +408,7 @@ class IdleMotionBank:
         return {
             "handoff_slot": current_slot + lead,
             "frame": clip.frames[idx],
+            "track": clip.track,
             "carry": carry,
             "clip_name": clip.name,
             "local_idx": idx,
