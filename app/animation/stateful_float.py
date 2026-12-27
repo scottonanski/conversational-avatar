@@ -45,6 +45,8 @@ class StatefulFLOAT(FLOAT):
     _loop_target_tail = None
     _recorded_motion_override = None
     _recorded_motion_delta = None
+    _reconcile_entry_carry = None
+    _entry_mouth_projector = None
 
     @torch.no_grad()
     def encode_image_into_latent(self, s):
@@ -192,6 +194,10 @@ class StatefulFLOAT(FLOAT):
         self._recorded_motion_override = None
         recorded_delta = self._recorded_motion_delta
         self._recorded_motion_delta = None
+        reconcile_entry_carry = self._reconcile_entry_carry
+        self._reconcile_entry_carry = None
+        entry_mouth_projector = self._entry_mouth_projector
+        self._entry_mouth_projector = None
         if recorded_override is not None:
             recorded_override = torch.as_tensor(recorded_override, device=device, dtype=torch.float32)
             if recorded_override.ndim == 2:
@@ -318,6 +324,63 @@ class StatefulFLOAT(FLOAT):
                         sample_t_trim[:, : end_d - chunk_start] = sample_t_trim[:, : end_d - chunk_start] + d_slice
             samples_len = sample_t_trim.shape[1]
             decoded_length += samples_len
+            # Pre-decode latent-space entry reconciliation: if the live idle bank advanced while
+            # chunk 0 was solving, reconcile the initial motion samples right before StyleGAN2
+            # decoding to match the exact outgoing pose & velocity at handoff without disturbing
+            # spoken mouth contacts or speech onset.
+            if t == 0 and reconcile_entry_carry is not None and samples_len > 1:
+                fresh = reconcile_entry_carry()
+                if isinstance(fresh, dict):
+                    fresh_prev_x = _exact(
+                        fresh.get("prev_x"), self.num_prev_frames, self.opt.dim_w, "reconcile_prev_x"
+                    )
+                    fresh_prev_wa = _exact(
+                        fresh.get("prev_wa"), self.num_prev_frames, self.opt.dim_w, "reconcile_prev_wa"
+                    )
+                    fresh_seam = _exact(fresh.get("seam"), 2, self.opt.dim_w, "reconcile_seam")
+                    target_last = fresh_seam[:, -1].to(
+                        device=sample_t_trim.device, dtype=sample_t_trim.dtype
+                    )
+                    target_vel = (fresh_seam[:, -1] - fresh_seam[:, -2]).to(
+                        device=sample_t_trim.device, dtype=sample_t_trim.dtype
+                    )
+                    target_next = target_last + 0.5 * target_vel
+                    delta0 = target_next - sample_t_trim[:, 0]
+                    if float(delta0.abs().max().item()) > 1e-4:
+                        sample_t_trim = sample_t_trim.clone()
+                        k_head = min(8, samples_len)
+                        u_h = torch.linspace(
+                            0.0, 1.0, k_head + 2,
+                            device=sample_t_trim.device, dtype=sample_t_trim.dtype,
+                        )[1:-1]
+                        w_h = (0.5 * (1.0 + torch.cos(math.pi * u_h))).view(1, k_head, 1)
+                        if (
+                            entry_mouth_projector is not None
+                            and sample_t_trim.shape[-1] == entry_mouth_projector[0].shape[0]
+                        ):
+                            q_arr, mp_comp_arr = entry_mouth_projector
+                            q_t = torch.as_tensor(q_arr, device=sample_t_trim.device, dtype=sample_t_trim.dtype)
+                            mp_t = torch.as_tensor(mp_comp_arr, device=sample_t_trim.device, dtype=sample_t_trim.dtype)
+                            delta_mouth = ((delta0 @ q_t) @ mp_t) @ q_t.T
+                            delta_upper = delta0 - delta_mouth
+                            sample_t_trim[:, :k_head] = (
+                                sample_t_trim[:, :k_head] + w_h * delta_upper.unsqueeze(1)
+                            )
+                            k_mouth = min(3, samples_len)
+                            w_m = torch.tensor(
+                                [0.75, 0.35, 0.10][:k_mouth],
+                                device=sample_t_trim.device, dtype=sample_t_trim.dtype,
+                            ).view(1, k_mouth, 1)
+                            sample_t_trim[:, :k_mouth] = (
+                                sample_t_trim[:, :k_mouth] + w_m * delta_mouth.unsqueeze(1)
+                            )
+                        else:
+                            sample_t_trim[:, :k_head] = (
+                                sample_t_trim[:, :k_head] + w_h * delta0.unsqueeze(1)
+                            )
+                    hist_x = fresh_prev_x.clone()
+                    hist_wa = fresh_prev_wa.clone()
+                    prev_seam_tail = fresh_seam.clone()
             from fast_float.models.float.sampler import SEAM_BLEND_FRAMES
             if (prev_seam_tail is not None and prev_seam_tail.shape[1] >= 2
                     and SEAM_BLEND_FRAMES > 0 and samples_len > 1):

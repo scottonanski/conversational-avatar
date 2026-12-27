@@ -23,10 +23,27 @@ CALM_BASELINE = (0.0, 0.0, 0.0, 0.08, 0.92, 0.0, 0.0)
 _HAPPY_RE = re.compile(
     r"\b("
     r"glad|happy|great|wonderful|lovely|awesome|fantastic|delight(?:ed|ful)?|"
-    r"smile|smiling|laugh(?:ing|ed)?|haha|hehe|cheer(?:s|ful)?|excited|"
+    r"smile|smiling|laugh(?:ing|ed)?|chuckle|giggle|grin|haha|hehe|cheer(?:s|ful)?|excited|"
     r"proud|love(?:ly|d)?|enjoy(?:ed|ing)?|celebrat(?:e|ing)|welcome|"
     r"good to (?:see|hear)|nice to (?:see|hear|meet)|thank you|thanks|"
-    r"bright|warm|wonderfully|brilliant|yay|cozy|fun|pleasure|amazing"
+    r"bright|warm|wonderfully|brilliant|yay|cozy|fun|pleasure|amazing|playful|amusing"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_HUMOR_USER_RE = re.compile(
+    r"\b("
+    r"joke|jokes|funny|pun|puns|riddle|riddles|humor|humour|"
+    r"make me laugh|something funny|amuse|comedy|comedian|lighten up|cheer me up"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_AMUSED_REPLY_RE = re.compile(
+    r"\b("
+    r"chuckle|giggle|grin|smirk|pun|punchline|joke|hilarious|funny|"
+    r"amusing|witty|kidding|teasing|haha|hehe|silly|playful|"
+    r"laugh(?:ed|ing)?|made you smile|couldn'?t resist"
     r")\b",
     re.IGNORECASE,
 )
@@ -108,6 +125,8 @@ class EmotionPlan:
     e_cfg_scale: float
     label: str
     mode: str = "tone_gnm"
+    intent: str = "calm"
+    post_speech_intent: str = "neutral"
 
     def as_float_input(self):
         """Return the value to pass as `emo` to StatefulFLOAT (string for S2E/neutral, tensor otherwise)."""
@@ -189,9 +208,11 @@ class EmotionController:
         r_sad = len(_SAD_RE.findall(reply))
         r_concern = len(_CONCERN_RE.findall(reply))
         r_surprise = len(_SURPRISE_RE.findall(reply))
+        r_amused = len(_AMUSED_REPLY_RE.findall(reply))
 
         u_sad = len(_SAD_RE.findall(user))
         u_concern = len(_CONCERN_RE.findall(user))
+        u_humor = len(_HUMOR_USER_RE.findall(user))
 
         if "!" in reply and r_happy > 0:
             r_happy += 1
@@ -199,39 +220,67 @@ class EmotionController:
             r_surprise += 1
 
         heavy_context = (r_sad >= 1) or (r_concern >= 1) or (u_sad >= 1) or (u_concern >= 1)
+        amused_context = (not heavy_context) and ((u_humor >= 1) or (r_amused >= 1))
 
         # Build calibrated target distribution (never harsh 100% one-hot).
         e_cfg = float(base_e_cfg)
+        intent = "calm"
+        post_speech_intent = "neutral"
         if r_sad >= 1 and r_sad >= r_happy:
             intensity = min(0.62, 0.42 + 0.10 * (r_sad - 1))
             target = _vec(sad=intensity, neutral=1.0 - intensity)
             e_cfg = min(1.20, max(0.95, base_e_cfg * 0.95))
+            intent = "empathetic"
+            post_speech_intent = "empathetic"
         elif r_concern >= 1 and r_happy == 0:
             intensity = min(0.55, 0.34 + 0.10 * r_concern)
             target = _vec(sad=intensity * 0.75, fear=intensity * 0.25, neutral=1.0 - intensity)
             e_cfg = min(1.15, max(0.92, base_e_cfg * 0.92))
+            intent = "concerned"
+            post_speech_intent = "empathetic"
         elif r_support >= 1 and heavy_context:
             # Grounded, gentle encouragement after a heavy user disclosure: soft warmth, not big grin.
             target = _vec(happy=0.26, sad=0.14, neutral=0.60)
             e_cfg = min(1.10, max(0.90, base_e_cfg * 0.90))
+            intent = "empathetic"
+            post_speech_intent = "empathetic"
         elif r_surprise >= 1 and r_surprise > r_happy:
             intensity = min(0.56, 0.38 + 0.09 * (r_surprise - 1))
             warm = 0.12 if not heavy_context else 0.0
             target = _vec(surprise=intensity, happy=warm, neutral=max(0.25, 1.0 - intensity - warm))
             e_cfg = min(1.22, max(1.00, base_e_cfg))
+            intent = "surprised"
+            post_speech_intent = "warm" if (not heavy_context and warm > 0) else "neutral"
+        elif amused_context:
+            # Playful / humorous delivery: keep a hint of amusement through setup and punchline,
+            # and signal a gentle warm smile right after the last word.
+            if "?" in reply and r_amused == 0 and r_happy == 0:
+                target = _vec(happy=0.30, surprise=0.08, neutral=0.62)
+                e_cfg = min(1.12, max(0.95, base_e_cfg * 0.94))
+            else:
+                intensity = min(0.54, 0.38 + 0.07 * max(r_amused, r_happy))
+                target = _vec(happy=intensity, neutral=1.0 - intensity)
+                e_cfg = min(1.18, max(0.98, base_e_cfg * 0.98))
+            intent = "amused"
+            post_speech_intent = "amused"
         elif r_happy >= 1:
             cap = 0.42 if heavy_context else 0.68
             intensity = min(cap, 0.42 + 0.11 * (r_happy - 1))
             target = _vec(happy=intensity, neutral=1.0 - intensity)
             e_cfg = min(1.22, max(0.95, base_e_cfg))
+            intent = "warm"
+            post_speech_intent = "warm" if (not heavy_context and intensity >= 0.40) else "neutral"
         elif "?" in reply:
             # Conversational curiosity: subtle brow engagement without caricature.
             target = _vec(surprise=0.18, happy=0.10 if not heavy_context else 0.0, neutral=0.72 if not heavy_context else 0.82)
             e_cfg = min(1.05, max(0.88, base_e_cfg * 0.88))
+            intent = "curious"
         elif heavy_context:
             # User shared something heavy and Kate's reply is calm/reflective: attentive empathy.
             target = _vec(sad=0.22, neutral=0.78)
             e_cfg = min(1.05, max(0.88, base_e_cfg * 0.88))
+            intent = "empathetic"
+            post_speech_intent = "empathetic"
         else:
             target = _vec(happy=0.14, neutral=0.86)
             e_cfg = min(1.00, max(0.85, base_e_cfg * 0.85))
@@ -257,6 +306,8 @@ class EmotionController:
             e_cfg_scale=round(e_cfg, 2),
             label=_summarize_vector(smoothed),
             mode=norm_mode,
+            intent=intent,
+            post_speech_intent=post_speech_intent,
         )
 
 
